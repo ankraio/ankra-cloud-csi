@@ -181,8 +181,12 @@ detaches and deletes a volume) reaches that limit. The driver keeps inside it:
 - One `list_operations?active=true` every `--operation-poll-interval` (2 s) answers for every operation the driver
   waits for; an operation is read once, after it leaves that list. Without the list (an older API, a token that may not
   read it) each operation is read per interval. Five failed rounds in a row end the waits with the API's error.
-- Concurrent `CreateVolume` calls share one listing of the account's storages, one that started after each of them
-  began, so the check for a storage of the volume's name stays exact. A server read proves the server for 5 minutes.
+- Concurrent `CreateVolume` calls share listings of the account's storages: the running one when it started after the
+  call took the volume's name lock, otherwise the one that starts when it ends, so the check for a storage of the
+  volume's name stays exact and a burst makes at most two listings at a time. A server read proves the server for 5
+  minutes.
+- An operation still working on a storage (an attach or detach a timed-out call left running) is waited out before the
+  storage's server is trusted; when it cannot be watched to its end, the call answers `UNAVAILABLE` and is asked again.
 
 ### Topology and WaitForFirstConsumer
 

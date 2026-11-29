@@ -163,7 +163,7 @@ func New(options Options) (*Driver, error) {
 		capacities:   capacityCache{entries: map[string]capacityEntry{}, refusals: map[string]string{}},
 		watcher:      cloud.NewOperationWatcher(options.API, options.OperationPollInterval, logger),
 		servers:      serverCache{seen: map[string]time.Time{}},
-		serverQueues: serverQueues{slots: map[string]chan struct{}{}}}, nil
+		serverQueues: serverQueues{slots: map[string]*serverSlot{}}}, nil
 }
 
 func (options Options) servesController() bool {

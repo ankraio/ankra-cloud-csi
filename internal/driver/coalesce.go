@@ -2,6 +2,8 @@ package driver
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -19,10 +21,12 @@ const listingTimeout = 2 * time.Minute
 // with nodes, far more slowly; an attach to a server that is gone is refused by the API anyway.
 const serverCacheTTL = 5 * time.Minute
 
-// volumeListing shares listings of the account's storages between concurrent CreateVolume calls.
+// volumeListing shares listings of the account's storages between concurrent CreateVolume calls. At most two exist at
+// a time: the one running, and the one every caller that arrived while it ran waits for.
 type volumeListing struct {
 	mutex   sync.Mutex
 	current *listingCall
+	next    *listingCall
 }
 
 type listingCall struct {
@@ -32,10 +36,10 @@ type listingCall struct {
 	err     error
 }
 
-func (call *listingCall) failed() bool {
+func (call *listingCall) finished() bool {
 	select {
 	case <-call.done:
-		return call.err != nil
+		return true
 	default:
 		return false
 	}
@@ -43,17 +47,27 @@ func (call *listingCall) failed() bool {
 
 // listVolumesSince returns the account's storages as a listing that started at or after since. CreateVolume passes
 // the moment it took the volume's name lock: every storage an earlier call for the name created existed by then, so
-// such a listing holds it, while every CreateVolume of a burst shares one listing instead of each paging through every
-// storage of the account (with hundreds of CI volumes, several requests per call).
+// such a listing holds it. A caller that arrives while a listing that started too early for it runs waits for the one
+// listing that starts when that one ends, so a burst of CreateVolume calls pages through the account's storages twice,
+// not once per call (with hundreds of CI volumes, several requests each).
 func (driver *Driver) listVolumesSince(ctx context.Context, since time.Time) ([]cloud.Volume, error) {
-	driver.listing.mutex.Lock()
-	call := driver.listing.current
-	if call == nil || call.started.Before(since) || call.failed() {
+	listing := &driver.listing
+	listing.mutex.Lock()
+	call := listing.current
+	switch {
+	case call != nil && !call.started.Before(since) && (!call.finished() || call.err == nil):
+		// Running or done, and it started late enough.
+	case call != nil && !call.finished():
+		if listing.next == nil {
+			listing.next = &listingCall{done: make(chan struct{})}
+		}
+		call = listing.next
+	default:
 		call = &listingCall{started: driver.now(), done: make(chan struct{})}
-		driver.listing.current = call
+		listing.current = call
 		go driver.runListing(call)
 	}
-	driver.listing.mutex.Unlock()
+	listing.mutex.Unlock()
 	select {
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -64,9 +78,20 @@ func (driver *Driver) listVolumesSince(ctx context.Context, since time.Time) ([]
 
 func (driver *Driver) runListing(call *listingCall) {
 	ctx, cancel := context.WithTimeout(context.Background(), listingTimeout)
-	defer cancel()
-	call.volumes, call.err = driver.options.API.ListVolumes(ctx)
+	volumes, listError := driver.options.API.ListVolumes(ctx)
+	cancel()
+	listing := &driver.listing
+	listing.mutex.Lock()
+	defer listing.mutex.Unlock()
+	call.volumes, call.err = volumes, listError
+	// Closed under the lock, so that no caller sees this listing finished while the next one is still waiting to start.
 	close(call.done)
+	if next := listing.next; next != nil {
+		listing.next = nil
+		next.started = driver.now()
+		listing.current = next
+		go driver.runListing(next)
+	}
 }
 
 // serverCache remembers servers a read proved to exist.
@@ -77,18 +102,25 @@ type serverCache struct {
 
 // requireServer reads the server unless a read younger than serverCacheTTL found it.
 func (driver *Driver) requireServer(ctx context.Context, serverID string) error {
-	driver.servers.mutex.Lock()
-	seenAt, isSeen := driver.servers.seen[serverID]
-	driver.servers.mutex.Unlock()
+	cache := &driver.servers
+	cache.mutex.Lock()
+	seenAt, isSeen := cache.seen[serverID]
+	cache.mutex.Unlock()
 	if isSeen && driver.now().Sub(seenAt) < serverCacheTTL {
 		return nil
 	}
 	if _, getError := driver.options.API.GetServer(ctx, serverID); getError != nil {
 		return getError
 	}
-	driver.servers.mutex.Lock()
-	driver.servers.seen[serverID] = driver.now()
-	driver.servers.mutex.Unlock()
+	now := driver.now()
+	cache.mutex.Lock()
+	defer cache.mutex.Unlock()
+	for known, at := range cache.seen {
+		if now.Sub(at) >= serverCacheTTL {
+			delete(cache.seen, known)
+		}
+	}
+	cache.seen[serverID] = now
 	return nil
 }
 
@@ -98,21 +130,41 @@ func (driver *Driver) requireServer(ctx context.Context, serverID string) error 
 // the moment the one before it ends.
 type serverQueues struct {
 	mutex sync.Mutex
-	slots map[string]chan struct{}
+	slots map[string]*serverSlot
+}
+
+// serverSlot is one server's queue; users counts the calls holding or waiting for it, and the slot goes when none do.
+type serverSlot struct {
+	turn  chan struct{}
+	users int
 }
 
 func (driver *Driver) queueOnServer(ctx context.Context, serverID string) (func(), error) {
-	driver.serverQueues.mutex.Lock()
-	slot, isKnown := driver.serverQueues.slots[serverID]
+	queues := &driver.serverQueues
+	queues.mutex.Lock()
+	slot, isKnown := queues.slots[serverID]
 	if !isKnown {
-		slot = make(chan struct{}, 1)
-		driver.serverQueues.slots[serverID] = slot
+		slot = &serverSlot{turn: make(chan struct{}, 1)}
+		queues.slots[serverID] = slot
 	}
-	driver.serverQueues.mutex.Unlock()
+	slot.users++
+	queues.mutex.Unlock()
+	leave := func() {
+		queues.mutex.Lock()
+		defer queues.mutex.Unlock()
+		slot.users--
+		if slot.users == 0 {
+			delete(queues.slots, serverID)
+		}
+	}
 	select {
-	case slot <- struct{}{}:
-		return func() { <-slot }, nil
+	case slot.turn <- struct{}{}:
+		return func() {
+			<-slot.turn
+			leave()
+		}, nil
 	case <-ctx.Done():
+		leave()
 		return nil, ctx.Err()
 	}
 }
@@ -122,11 +174,21 @@ func (driver *Driver) queueOnServer(ctx context.Context, serverID string) (func(
 const maximumServerConflicts = 10
 
 // awaitServer waits for an operation the API is running on the server, if there is one, and reports whether it found
-// one: the caller's attach or detach was refused because of it and can be asked again.
+// one: the caller's attach or detach was refused because of it and can be asked again. When the active operations
+// cannot be listed, it finds none, and the API's 409 is the caller's answer (FAILED_PRECONDITION, which the sidecar
+// retries) rather than the list's error.
 func (driver *Driver) awaitServer(ctx context.Context, serverID string) (bool, error) {
 	operation, isBusy, listError := driver.watcher.ActiveOperationOnServer(ctx, serverID)
-	if listError != nil || !isBusy {
-		return false, listError
+	if listError != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		driver.logger.Debug("could not list the active operations to find what keeps the server busy", "server", serverID,
+			"error", listError)
+		return false, nil
+	}
+	if !isBusy {
+		return false, nil
 	}
 	driver.logger.Info("the server is busy with another operation; waiting for it", "server", serverID,
 		"operation", operation.ID, "kind", operation.Kind)
@@ -136,15 +198,32 @@ func (driver *Driver) awaitServer(ctx context.Context, serverID string) (bool, e
 	return true, nil
 }
 
-// settleActiveOperation waits for an operation still working on the storage, whatever it was (an attach or detach a
-// timed-out call left running, a create, a resize), and reads the storage again once it is over. A storage with no
-// operation is returned as it is.
+// settleActiveOperation waits until no operation works on the storage, whatever it was (an attach or detach a
+// timed-out call left running, a create, a resize), and returns the storage as it is then. A storage with no operation
+// is returned as it is.
+//
+// The storage names its server when an attach starts and drops it when a detach starts, before the device is plugged
+// in or released. So the storage is only trusted once its operation is over: when the wait for it ends any other way
+// than with the operation's own outcome (the API could not be asked, or does not know the operation), that error is
+// the answer and the sidecar calls again.
 func (driver *Driver) settleActiveOperation(ctx context.Context, volume cloud.Volume) (cloud.Volume, error) {
-	if volume.ActiveOperationID == "" {
-		return volume, nil
+	for volume.ActiveOperationID != "" {
+		operationID := volume.ActiveOperationID
+		_, waitError := driver.watcher.Wait(ctx, cloud.Operation{ID: operationID, Status: cloud.OperationStatusRunning})
+		// A failed operation is over too, and one the API no longer knows left a stale reference: the storage is read
+		// again either way.
+		if waitError != nil && !errors.Is(waitError, cloud.ErrOperationFailed) && !cloud.IsNotFound(waitError) {
+			return volume, fmt.Errorf("wait for operation %s on the storage: %w", operationID, waitError)
+		}
+		current, getError := driver.options.API.GetVolume(ctx, volume.ID)
+		if getError != nil {
+			return volume, getError
+		}
+		volume = current
+		if current.ActiveOperationID == operationID {
+			// That operation is over; a storage that still points at it lags behind it.
+			break
+		}
 	}
-	if _, waitError := driver.watcher.Wait(ctx, cloud.Operation{ID: volume.ActiveOperationID, Status: cloud.OperationStatusRunning}); waitError != nil && ctx.Err() != nil {
-		return volume, waitError
-	}
-	return driver.options.API.GetVolume(ctx, volume.ID)
+	return volume, nil
 }

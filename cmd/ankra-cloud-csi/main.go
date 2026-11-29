@@ -50,6 +50,9 @@ func run() error {
 		fmt.Println(version)
 		return nil
 	}
+	if *requestsPerMinute < 0 {
+		return fmt.Errorf("--api-requests-per-minute is %d; give 0 (follow the API's limit) or a positive budget", *requestsPerMinute)
+	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("driver", driver.Name, "mode", *mode)
 	api, clientError := cloud.NewClient(cloud.Configuration{

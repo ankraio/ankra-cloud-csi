@@ -88,6 +88,12 @@ func (watcher *OperationWatcher) Wait(ctx context.Context, operation Operation) 
 
 // ActiveOperationOnServer lists the account's active operations now and returns one working on the server.
 func (watcher *OperationWatcher) ActiveOperationOnServer(ctx context.Context, serverID string) (Operation, bool, error) {
+	watcher.mutex.Lock()
+	perEach := watcher.perEach
+	watcher.mutex.Unlock()
+	if perEach {
+		return Operation{}, false, ErrListUnsupported
+	}
 	active, listError := watcher.api.ListActiveOperations(ctx)
 	if listError != nil {
 		return Operation{}, false, listError
@@ -217,6 +223,10 @@ func (watcher *OperationWatcher) round(ctx context.Context, identifiers []string
 			watcher.mutex.Lock()
 			watcher.failedLists++
 			giveUp := watcher.failedLists >= maximumFailedRounds
+			if giveUp {
+				// The waits that end here had their rounds; a wait that starts later gets rounds of its own.
+				watcher.failedLists = 0
+			}
 			watcher.mutex.Unlock()
 			if giveUp {
 				for _, identifier := range identifiers {
@@ -259,6 +269,10 @@ func (watcher *OperationWatcher) failedRead(operationID string) bool {
 	entry.failedReads++
 	return entry.failedReads >= maximumFailedRounds
 }
+
+// ErrListUnsupported is ActiveOperationOnServer's answer when the API does not list the account's operations for this
+// token.
+var ErrListUnsupported = errors.New("the API does not list the account's operations for this token")
 
 func listUnsupported(listError error) bool {
 	switch StatusCode(listError) {

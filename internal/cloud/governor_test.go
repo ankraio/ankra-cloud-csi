@@ -231,3 +231,16 @@ func TestTheClientSendsARequestAgainAfterA429(t *testing.T) {
 		t.Fatalf("attempts %d, want 2", attempts)
 	}
 }
+
+func TestASmallBudgetStillAdmitsReads(t *testing.T) {
+	clock := newFakeClock()
+	// 10 a minute: a burst of one, so a read cannot also keep a reserve for writes.
+	transport := &scriptedTransport{answers: []func() *http.Response{answer(http.StatusOK, nil)}}
+	governor := testGovernor(transport, 10, clock)
+	for range 3 {
+		send(t, governor, http.MethodGet, "")
+	}
+	if slept := clock.Slept(); slept > 13*time.Second {
+		t.Fatalf("three reads at 10 a minute waited %s, want about 12s", slept)
+	}
+}

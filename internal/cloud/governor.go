@@ -96,6 +96,12 @@ func (governor *rateGovernor) setBudget(perMinute float64) {
 	governor.tokens = math.Min(governor.tokens, governor.burst)
 }
 
+// readReserve is the part of the bucket a read leaves to writes: a quarter of the burst, and never so much that a read
+// needs more than the bucket holds (a budget of a few requests a minute has a burst of one).
+func (governor *rateGovernor) readReserve() float64 {
+	return math.Max(0, math.Min(governor.burst*writeReserveShare, governor.burst-1))
+}
+
 func sleepContext(ctx context.Context, duration time.Duration) error {
 	if duration <= 0 {
 		return ctx.Err()
@@ -131,7 +137,7 @@ func (governor *rateGovernor) admit(ctx context.Context, write bool) error {
 		} else {
 			needed := 1.0
 			if !write {
-				needed += governor.burst * writeReserveShare
+				needed += governor.readReserve()
 			}
 			if governor.tokens >= needed {
 				governor.tokens--
@@ -153,6 +159,10 @@ func (governor *rateGovernor) RoundTrip(request *http.Request) (*http.Response, 
 	write := isWrite(request.Method)
 	for refusals := 0; ; refusals++ {
 		if admitError := governor.admit(ctx, write); admitError != nil {
+			// A RoundTripper closes the body even when it fails; after the first attempt the transport has closed it.
+			if refusals == 0 && request.Body != nil {
+				_ = request.Body.Close()
+			}
 			return nil, admitError
 		}
 		attempt := request
@@ -163,9 +173,12 @@ func (governor *rateGovernor) RoundTrip(request *http.Request) (*http.Response, 
 			}
 			attempt = rewound
 		}
-		attemptCtx, cancel := context.WithCancel(ctx)
+		var attemptCtx context.Context
+		var cancel context.CancelFunc
 		if governor.attemptTimeout > 0 {
 			attemptCtx, cancel = context.WithTimeout(ctx, governor.attemptTimeout)
+		} else {
+			attemptCtx, cancel = context.WithCancel(ctx)
 		}
 		response, sendError := governor.next.RoundTrip(attempt.WithContext(attemptCtx))
 		if sendError != nil {

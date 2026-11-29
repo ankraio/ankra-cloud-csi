@@ -178,3 +178,23 @@ func TestWaitEndsWithTheAPIErrorWhenTheAPIKeepsFailing(t *testing.T) {
 		})
 	}
 }
+
+func TestAWaitAfterTheWatcherGaveUpGetsRoundsOfItsOwn(t *testing.T) {
+	api := cloudfake.New()
+	api.FailWith("ListActiveOperations", http.StatusBadGateway)
+	watcher := cloud.NewOperationWatcher(api, time.Millisecond, nil)
+	first := running("op-first")
+	api.SetOperation(first)
+	if _, waitError := watcher.Wait(context.Background(), first); waitError == nil {
+		t.Fatal("the first wait ended without an error while every list failed")
+	}
+	afterFirst := api.Calls("ListActiveOperations")
+	second := running("op-second")
+	api.SetOperation(second)
+	if _, waitError := watcher.Wait(context.Background(), second); waitError == nil {
+		t.Fatal("the second wait ended without an error while every list failed")
+	}
+	if rounds := api.Calls("ListActiveOperations") - afterFirst; rounds < 5 {
+		t.Fatalf("the second wait gave up after %d failed lists, want five of its own", rounds)
+	}
+}
