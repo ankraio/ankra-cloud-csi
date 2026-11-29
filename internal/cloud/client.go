@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"time"
@@ -28,6 +29,11 @@ type Configuration struct {
 	// zero). PingTimeout is how long that ping may go unanswered before the connection is closed (10s when zero).
 	PingInterval time.Duration
 	PingTimeout  time.Duration
+	// RequestsPerMinute is the driver's budget of API requests. Zero spends 80% of the limit the API reports for the
+	// credential (X-RateLimit-Limit), 480 a minute until the first answer reports it.
+	RequestsPerMinute int
+	// Logger receives the rate governor's notes; nil discards them.
+	Logger *slog.Logger
 }
 
 // Client implements API against the Ankra Cloud public API.
@@ -76,7 +82,10 @@ func NewClient(configuration Configuration) (*Client, error) {
 		}
 		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 	}
-	httpClient := &http.Client{Timeout: timeout, Transport: transport,
+	// The governor bounds each attempt with the timeout; http.Client's own would also count the time a request waits
+	// for the rate budget.
+	governor := newRateGovernor(transport, configuration.RequestsPerMinute, timeout, configuration.Logger)
+	httpClient := &http.Client{Transport: governor,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	userAgent := configuration.UserAgent
 	if userAgent == "" {
@@ -230,6 +239,29 @@ func (client *Client) GetOperation(ctx context.Context, operationID string) (Ope
 	return operationFromAPI(envelope.Operation), nil
 }
 
+// ListActiveOperations returns every operation of the account that is pending or running, following the cursor to the
+// last page (list_operations with active=true).
+func (client *Client) ListActiveOperations(ctx context.Context) ([]Operation, error) {
+	var operations []Operation
+	active := true
+	limit := int64(200)
+	var cursor *string
+	for {
+		page, listError := client.generated.ListOperations(ctx, ankraapi.ListOperationsParameters{Active: &active, Limit: &limit, Cursor: cursor})
+		if listError != nil {
+			return nil, listError
+		}
+		for _, operation := range page.Items {
+			operations = append(operations, operationFromAPI(operation))
+		}
+		if page.NextCursor == nil || *page.NextCursor == "" {
+			return operations, nil
+		}
+		next := *page.NextCursor
+		cursor = &next
+	}
+}
+
 // GetStorageCapacity reads how much new storage of each tier the API takes next to a server
 // (get_server_storage_capacity).
 func (client *Client) GetStorageCapacity(ctx context.Context, serverID string) (StorageCapacity, error) {
@@ -249,5 +281,12 @@ func volumeFromStorage(storage ankraapi.Storage) Volume {
 }
 
 func operationFromAPI(operation ankraapi.Operation) Operation {
-	return Operation{ID: operation.ID, Status: operation.Status, Step: operation.Step, Error: operation.Error}
+	converted := Operation{ID: operation.ID, Kind: operation.Kind, Status: operation.Status, Step: operation.Step, Error: operation.Error}
+	if operation.ServerID != nil {
+		converted.ServerID = *operation.ServerID
+	}
+	if operation.StorageID != nil {
+		converted.StorageID = *operation.StorageID
+	}
+	return converted
 }

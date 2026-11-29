@@ -221,25 +221,6 @@ func TestGetStorageCapacityReadsEveryTierNextToTheServer(t *testing.T) {
 	}
 }
 
-func TestWaitForOperation(t *testing.T) {
-	client, _ := newAPIServer(t, map[string]string{
-		"GET /v1/operations/op-1": `{"operation":` + operationJSON + `}`,
-	})
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	_, waitError := WaitForOperation(ctx, client, Operation{ID: "op-1", Status: OperationStatusRunning}, 5*time.Millisecond)
-	if waitError == nil {
-		t.Fatal("a running operation must time out")
-	}
-	failed, failedError := WaitForOperation(context.Background(), client, Operation{ID: "op-2", Status: OperationStatusFailed, Error: "boom"}, time.Millisecond)
-	if failedError == nil || failed.Error != "boom" {
-		t.Fatalf("failed operation: %v", failedError)
-	}
-	if _, noneError := WaitForOperation(context.Background(), client, Operation{}, time.Millisecond); noneError != nil {
-		t.Fatalf("no operation: %v", noneError)
-	}
-}
-
 func TestNewClientNeedsAnEndpointAndAToken(t *testing.T) {
 	if _, clientError := NewClient(Configuration{Token: "act_x"}); clientError == nil {
 		t.Fatal("no endpoint accepted")

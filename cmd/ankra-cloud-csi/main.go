@@ -38,7 +38,10 @@ func run() error {
 		"this node's server id; read from the metadata service when empty")
 	maximumVolumes := flag.Int64("max-volumes-per-node", driver.DefaultMaximumVolumesPerNode, "volumes one node can attach")
 	operationTimeout := flag.Duration("operation-timeout", 5*time.Minute, "how long one call waits for an API operation")
-	pollInterval := flag.Duration("operation-poll-interval", 2*time.Second, "how often a running API operation is polled")
+	pollInterval := flag.Duration("operation-poll-interval", 2*time.Second,
+		"how often the account's running API operations are listed while the driver waits for any of them")
+	requestsPerMinute := flag.Int("api-requests-per-minute", 0,
+		"the driver's budget of API requests a minute; 0 spends 80% of the limit the API reports for the token")
 	capacityCacheTTL := flag.Duration("capacity-cache-ttl", driver.DefaultCapacityCacheTTL,
 		"how long one read of a node's storage capacity answers GetCapacity (negative: read the API every time)")
 	showVersion := flag.Bool("version", false, "print the version and exit")
@@ -47,6 +50,9 @@ func run() error {
 		fmt.Println(version)
 		return nil
 	}
+	if *requestsPerMinute < 0 {
+		return fmt.Errorf("--api-requests-per-minute is %d; give 0 (follow the API's limit) or a positive budget", *requestsPerMinute)
+	}
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("driver", driver.Name, "mode", *mode)
 	api, clientError := cloud.NewClient(cloud.Configuration{
@@ -54,6 +60,9 @@ func run() error {
 		Token:        os.Getenv("ANKRA_CLOUD_TOKEN"),
 		CABundlePath: os.Getenv("ANKRA_CLOUD_CA_BUNDLE"),
 		UserAgent:    "ankra-cloud-csi/" + version,
+		// One budget for the whole process: every call, whichever service makes it, goes through the same governor.
+		RequestsPerMinute: *requestsPerMinute,
+		Logger:            logger,
 	})
 	if clientError != nil {
 		return clientError

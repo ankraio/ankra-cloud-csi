@@ -5,6 +5,26 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- The controller stays inside the API's per-token rate limit instead of meeting it with 429s. A busy CI cluster
+  created, attached, detached and deleted a volume for nearly every pipeline step, and each wait polled its own
+  operation every 2 s, each `CreateVolume` paged through every storage of the account, and each attach read its server
+  again: on 2026-11-29 that passed 600 requests a minute, attaches failed with `429 Too Many Requests` for hours, and
+  every refused call was retried at once. Now every request goes through one budget (80% of the limit the API reports,
+  `--api-requests-per-minute` to set it), a 429 or a spent window pauses every request until the API says, and the
+  refused request is sent again. One list of the account's active operations answers for every wait, concurrent
+  creates share one listing of the storages, and a server read is reused for 5 minutes.
+- `ControllerPublishVolume` waits for an attach already working on the storage. The storage names its server as soon
+  as an attach is accepted, so a retry after a timeout answered before the disk was plugged in, and the node gave up
+  with `device ... did not appear within 1m0s`.
+- Attaches and detaches of one server are queued, and one refused with 409 while another operation runs on the server
+  waits for it and is sent again. The API runs one operation on a server at a time: a pod with three volumes made two
+  of three attaches fail and wait out external-attacher's back-off, which grows to minutes.
+- `DeleteVolume` waits for a detach still running on the storage instead of answering `FAILED_PRECONDITION`.
+- external-attacher runs 50 workers (`controller.attacherWorkers`) instead of 10, with 20 Kubernetes API requests a
+  second: ten slow attaches no longer hold up every other attach and detach of the cluster.
+
 ### Added
 
 - The COSI driver `cosi.ankra.cloud` (chart `ankra-cloud-cosi` 0.1.0, image

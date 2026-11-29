@@ -114,6 +114,8 @@ What it does not cover:
 | `controller.replicas` | `1` | |
 | `controller.operationTimeout` | `5m` | How long one CSI call waits for an API operation. |
 | `controller.sidecarTimeout` | `6m` | The sidecars' per-call timeout; above `operationTimeout` so the driver answers first. |
+| `controller.apiRequestsPerMinute` | `0` | The driver's budget of Ankra Cloud API requests a minute; `0` spends 80% of the limit the API reports for the token. See [API rate limit](#api-rate-limit). |
+| `controller.attacherWorkers` | `50` | How many attaches and detaches external-attacher runs at once. |
 | `controller.resources`, `.nodeSelector`, `.tolerations`, `.affinity`, `.priorityClassName` | see `values.yaml` | Scheduling of the controller. |
 | `capacity.enabled` | `true` | Storage capacity tracking: the CSIDriver's `storageCapacity` and external-provisioner's `--enable-capacity`. |
 | `capacity.pollInterval` | `30s` | How often external-provisioner asks the driver for every node's capacity again. |
@@ -148,8 +150,8 @@ The binary reads these environment variables, which the chart sets:
 | `CreateVolume` | `create_storage`: size rounded up to whole GiB (at least 1, at most 4096), `tier` from the StorageClass (left out when the class names none, so the API uses the zone's `default_storage_tier`), zone from `topology.ankra.cloud/zone`. A new `local-nvme` (or zone-default) volume sends `placement.server_id` = the scheduled node's server, so the storage lands on the compute node that runs it. A snapshot source sends `source_snapshot_id`, a volume source `source_storage_id`. A storage is created only by a call that finds none of the name. A storage that failed to provision (`error`) is deleted and the call answers `INTERNAL` once it is gone, so the next call creates it again; a storage that is still being deleted is waited for. While a storage of the name exists that the call can neither return nor confirm deleted, and when the API could not be asked, the answer is `DEADLINE_EXCEEDED`, `ABORTED` or `UNAVAILABLE`: external-provisioner then keeps calling, also for a claim that is gone, so no storage is left behind. |
 | `GetCapacity` | `get_server_storage_capacity` (`GET /v1/servers/{id}/storage-capacity`) for the server in the node's `topology.ankra.cloud/node` segment. A tier the API limits per node (`local-nvme`: the room left in the Ankra Local pool of the server's compute node, by the rule `create_storage` refuses with 409) reports that room as the available capacity and the largest volume `create_storage` takes there as the maximum volume size. Other tiers, a tier the zone refuses everywhere and a server the API does not know report 4096 GiB. A class without a tier reads the zone's default tier. One read answers a node's classes for `capacity.cacheTTL`. |
 | `DeleteVolume` | `delete_storage`, then waits until the storage is gone; a missing storage is success, a storage that is already being deleted is waited for, an attached one is `FAILED_PRECONDITION`. |
-| `ControllerPublishVolume` | `attach_storage` to the node's server (hot-plug), waits for the operation. Returns the device serial in the publish context. |
-| `ControllerUnpublishVolume` | `detach_storage` (hot-unplug); a missing or elsewhere-attached storage is success. |
+| `ControllerPublishVolume` | `attach_storage` to the node's server (hot-plug), waits for the operation. Returns the device serial in the publish context. An operation still working on the storage (an attach a timed-out call left running) is waited for first. Attaches and detaches of one server are queued, and an attach refused with 409 while another operation runs on the server waits for it and is sent again. |
+| `ControllerUnpublishVolume` | `detach_storage` (hot-unplug); a missing or elsewhere-attached storage is success. Waits, queues and retries like `ControllerPublishVolume`. |
 | `ControllerExpandVolume` | `resize_storage` while attached (online); `node_expansion_required` for file system volumes. |
 | `CreateSnapshot` / `DeleteSnapshot` / `ListSnapshots` | `create_snapshot`, `delete_snapshot`, `get_snapshot`, `list_storage_snapshots`. Snapshot names are snapshot titles; listing all snapshots walks every storage. |
 | `NodeGetInfo` | Node id = server id from `http://[fd00:ec2::254]/latest/meta-data/instance-id`, then `http://169.254.169.254/…`; the zone from `get_server`. Topology: zone and `topology.ankra.cloud/node` = server id. At most 15 volumes (16 storage devices per server less the boot storage). |
@@ -164,6 +166,27 @@ API errors become gRPC codes: 400 `INVALID_ARGUMENT`, 401 `UNAUTHENTICATED`, 403
 `NOT_FOUND`, 409 `FAILED_PRECONDITION`, 422 (quota, no free device slot) `RESOURCE_EXHAUSTED`, 429, 500, 502-504 and
 a call that got no answer `UNAVAILABLE`, a failed operation `INTERNAL`. Two calls for the same volume at once answer
 `ABORTED`.
+
+### API rate limit
+
+The API limits each token to a number of requests a minute (600 for an API token) and answers 429 past it. One token
+serves the controller and every node, and a busy cluster (CI, where nearly every pipeline step creates, attaches,
+detaches and deletes a volume) reaches that limit. The driver keeps inside it:
+
+- Every request goes through one budget per process, 80% of the limit the API reports in `X-RateLimit-Limit` (or
+  `controller.apiRequestsPerMinute`). Reads leave a quarter of the burst to writes, so polls never hold up an attach.
+- When `X-RateLimit-Remaining` says the window is nearly spent (someone else uses the token too), every request waits
+  for `X-RateLimit-Reset`. A 429 pauses every request for its `Retry-After`, then the refused request is sent again:
+  the API refuses before it does anything, so this is safe for every method.
+- One `list_operations?active=true` every `--operation-poll-interval` (2 s) answers for every operation the driver
+  waits for; an operation is read once, after it leaves that list. Without the list (an older API, a token that may not
+  read it) each operation is read per interval. Five failed rounds in a row end the waits with the API's error.
+- Concurrent `CreateVolume` calls share listings of the account's storages: the running one when it started after the
+  call took the volume's name lock, otherwise the one that starts when it ends, so the check for a storage of the
+  volume's name stays exact and a burst makes at most two listings at a time. A server read proves the server for 5
+  minutes.
+- An operation still working on a storage (an attach or detach a timed-out call left running) is waited out before the
+  storage's server is trusted; when it cannot be watched to its end, the call answers `UNAVAILABLE` and is asked again.
 
 ### Topology and WaitForFirstConsumer
 

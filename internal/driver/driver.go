@@ -83,7 +83,8 @@ type Options struct {
 	// Host is required in node mode.
 	Host                  Host
 	MaximumVolumesPerNode int64
-	// OperationPollInterval is how often a running API operation is polled.
+	// OperationPollInterval is how often the account's running API operations are listed while the driver waits for
+	// any of them (one list answers for every wait).
 	OperationPollInterval time.Duration
 	// OperationTimeout bounds how long one RPC waits for an API operation.
 	OperationTimeout time.Duration
@@ -108,6 +109,11 @@ type Driver struct {
 	identity     *NodeIdentity
 	capacities   capacityCache
 	now          func() time.Time
+	// watcher waits for every API operation with one poll for all of them.
+	watcher      *cloud.OperationWatcher
+	listing      volumeListing
+	servers      serverCache
+	serverQueues serverQueues
 }
 
 // New validates the options and builds a Driver.
@@ -154,7 +160,10 @@ func New(options Options) (*Driver, error) {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	return &Driver{options: options, logger: logger, now: time.Now,
-		capacities: capacityCache{entries: map[string]capacityEntry{}, refusals: map[string]string{}}}, nil
+		capacities:   capacityCache{entries: map[string]capacityEntry{}, refusals: map[string]string{}},
+		watcher:      cloud.NewOperationWatcher(options.API, options.OperationPollInterval, logger),
+		servers:      serverCache{seen: map[string]time.Time{}},
+		serverQueues: serverQueues{slots: map[string]*serverSlot{}}}, nil
 }
 
 func (options Options) servesController() bool {
