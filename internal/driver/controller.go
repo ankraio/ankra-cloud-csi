@@ -45,7 +45,7 @@ func (driver *Driver) operationContext(ctx context.Context) (context.Context, co
 }
 
 func (driver *Driver) wait(ctx context.Context, operation cloud.Operation) error {
-	_, waitError := cloud.WaitForOperation(ctx, driver.options.API, operation, driver.options.OperationPollInterval)
+	_, waitError := driver.watcher.Wait(ctx, operation)
 	return waitError
 }
 
@@ -75,12 +75,13 @@ func (driver *Driver) CreateVolume(ctx context.Context, request *csi.CreateVolum
 		return nil, status.Errorf(codes.Aborted, "an operation on volume %s is in progress", name)
 	}
 	defer release()
+	locked := driver.now()
 	// Whether it lands or the API refuses it for want of room, the pools' room is worth reading again.
 	defer driver.forgetCapacities()
 	ctx, cancel := driver.operationContext(ctx)
 	defer cancel()
 
-	existing, settleError := driver.settleVolumesByName(ctx, name)
+	existing, settleError := driver.settleVolumesByName(ctx, name, locked)
 	if settleError != nil {
 		return nil, settleError
 	}
@@ -188,9 +189,10 @@ func (driver *Driver) resolveSource(ctx context.Context, contentSource *csi.Volu
 }
 
 // volumesByName returns every storage titled name that the API has not deleted. One that is `error` or `deleting`
-// still holds the name: it is a storage an earlier call for the volume left, and stays one until it is gone.
-func (driver *Driver) volumesByName(ctx context.Context, name string) ([]cloud.Volume, error) {
-	volumes, listError := driver.options.API.ListVolumes(ctx)
+// still holds the name: it is a storage an earlier call for the volume left, and stays one until it is gone. The
+// listing is one that started at or after since (listVolumesSince).
+func (driver *Driver) volumesByName(ctx context.Context, name string, since time.Time) ([]cloud.Volume, error) {
+	volumes, listError := driver.listVolumesSince(ctx, since)
 	if listError != nil {
 		return nil, listError
 	}
@@ -216,8 +218,8 @@ func (driver *Driver) volumesByName(ctx context.Context, name string) ([]cloud.V
 // stops asking about after that answer, never gets a new volume made for it. A claim that is still there is asked
 // about again, and that call creates the storage. A list that fails proves nothing about what exists, so it never
 // ends provisioning.
-func (driver *Driver) settleVolumesByName(ctx context.Context, name string) (*cloud.Volume, error) {
-	named, listError := driver.volumesByName(ctx, name)
+func (driver *Driver) settleVolumesByName(ctx context.Context, name string, since time.Time) (*cloud.Volume, error) {
+	named, listError := driver.volumesByName(ctx, name, since)
 	if listError != nil {
 		return nil, pendingStatus(ctx, listError, "look up volume %s", name)
 	}
@@ -342,12 +344,8 @@ func (driver *Driver) deleteVolumeAndWait(ctx context.Context, volume cloud.Volu
 // `error`.
 func (driver *Driver) waitWhileDeleting(ctx context.Context, volume cloud.Volume) (cloud.Volume, bool, error) {
 	for volume.State == cloud.StorageStateDeleting {
-		timer := time.NewTimer(driver.options.OperationPollInterval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return volume, false, ctx.Err()
-		case <-timer.C:
+		if pauseError := driver.awaitVolumeChange(ctx, volume); pauseError != nil {
+			return volume, false, pauseError
 		}
 		refreshed, getError := driver.options.API.GetVolume(ctx, volume.ID)
 		if cloud.IsNotFound(getError) {
@@ -361,6 +359,28 @@ func (driver *Driver) waitWhileDeleting(ctx context.Context, volume cloud.Volume
 	return volume, volume.State == cloud.StorageStateDeleted, nil
 }
 
+// awaitVolumeChange waits until a storage may have changed: for the operation working on it when the storage names
+// one, through the watcher's shared poll, and for one poll interval otherwise.
+func (driver *Driver) awaitVolumeChange(ctx context.Context, volume cloud.Volume) error {
+	if volume.ActiveOperationID != "" {
+		_, waitError := driver.watcher.Wait(ctx, cloud.Operation{ID: volume.ActiveOperationID, Status: cloud.OperationStatusRunning})
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if waitError == nil || errors.Is(waitError, cloud.ErrOperationFailed) {
+			return nil
+		}
+	}
+	timer := time.NewTimer(driver.options.OperationPollInterval)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
 // waitForVolume waits for a storage another call started to finish provisioning. One that ends in `error` is deleted
 // (discardFailedVolume), and a read that fails says nothing about the storage, which is still there, so neither ends
 // provisioning while it is.
@@ -369,12 +389,8 @@ func (driver *Driver) waitForVolume(ctx context.Context, name string, volume clo
 		if volume.State == cloud.StorageStateError {
 			return volume, driver.discardFailedVolume(ctx, name, volume, nil)
 		}
-		timer := time.NewTimer(driver.options.OperationPollInterval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if driver.awaitVolumeChange(ctx, volume) != nil {
 			return volume, status.Errorf(codes.DeadlineExceeded, "volume %s is still %s", volume.ID, volume.State)
-		case <-timer.C:
 		}
 		refreshed, getError := driver.options.API.GetVolume(ctx, volume.ID)
 		if getError != nil {
@@ -458,6 +474,10 @@ func (driver *Driver) DeleteVolume(ctx context.Context, request *csi.DeleteVolum
 	ctx, cancel := driver.operationContext(ctx)
 	defer cancel()
 	volume, getError := driver.options.API.GetVolume(ctx, volumeID)
+	if getError == nil && volume.State != cloud.StorageStateDeleting {
+		// A detach the last ControllerUnpublishVolume left running ends before the storage can be deleted.
+		volume, getError = driver.settleActiveOperation(ctx, volume)
+	}
 	if cloud.IsNotFound(getError) {
 		return &csi.DeleteVolumeResponse{}, nil
 	}
@@ -474,6 +494,12 @@ func (driver *Driver) DeleteVolume(ctx context.Context, request *csi.DeleteVolum
 }
 
 // ControllerPublishVolume hot-plugs the storage into the node's server and waits for the attach operation.
+//
+// An operation still working on the storage is waited for first: an attach a timed-out call left running is the
+// attach this call wants, and the storage names its server as soon as the attach is accepted, before the disk is
+// plugged in, so answering then would send the node looking for a disk that is not there yet. Attaches and detaches of
+// one server are queued (queueOnServer), and an attach the API refuses because the server is busy with an operation of
+// someone else's waits for that operation and is asked again.
 func (driver *Driver) ControllerPublishVolume(ctx context.Context, request *csi.ControllerPublishVolumeRequest) (*csi.ControllerPublishVolumeResponse, error) {
 	volumeID, nodeID := request.GetVolumeId(), request.GetNodeId()
 	if volumeID == "" {
@@ -499,7 +525,11 @@ func (driver *Driver) ControllerPublishVolume(ctx context.Context, request *csi.
 	if getError != nil {
 		return nil, apiStatus(getError, "read volume %s", volumeID)
 	}
-	if _, serverError := driver.options.API.GetServer(ctx, nodeID); serverError != nil {
+	volume, getError = driver.settleActiveOperation(ctx, volume)
+	if getError != nil {
+		return nil, apiStatus(getError, "read volume %s", volumeID)
+	}
+	if serverError := driver.requireServer(ctx, nodeID); serverError != nil {
 		return nil, apiStatus(serverError, "read server %s", nodeID)
 	}
 	publishContext := map[string]string{PublishContextDeviceSerial: volume.DeviceSerial}
@@ -512,18 +542,36 @@ func (driver *Driver) ControllerPublishVolume(ctx context.Context, request *csi.
 	if volume.ServerID != "" {
 		return nil, status.Errorf(codes.FailedPrecondition, "volume %s is attached to server %s; it is single-node", volumeID, volume.ServerID)
 	}
-	operation, attachError := driver.options.API.AttachVolume(ctx, volumeID, nodeID)
-	if attachError != nil {
-		return nil, apiStatus(attachError, "attach volume %s to server %s", volumeID, nodeID)
+	releaseServer, queueError := driver.queueOnServer(ctx, nodeID)
+	if queueError != nil {
+		return nil, apiStatus(queueError, "attach volume %s to server %s: waiting for the server's other attaches and detaches", volumeID, nodeID)
 	}
-	if waitError := driver.wait(ctx, operation); waitError != nil {
-		return nil, apiStatus(waitError, "attach volume %s to server %s", volumeID, nodeID)
+	defer releaseServer()
+	for conflicts := 0; ; conflicts++ {
+		operation, attachError := driver.options.API.AttachVolume(ctx, volumeID, nodeID)
+		if cloud.StatusCode(attachError) == http.StatusConflict && conflicts < maximumServerConflicts {
+			wasBusy, awaitError := driver.awaitServer(ctx, nodeID)
+			if awaitError != nil {
+				return nil, apiStatus(awaitError, "attach volume %s to server %s", volumeID, nodeID)
+			}
+			if wasBusy {
+				continue
+			}
+		}
+		if attachError != nil {
+			return nil, apiStatus(attachError, "attach volume %s to server %s", volumeID, nodeID)
+		}
+		if waitError := driver.wait(ctx, operation); waitError != nil {
+			return nil, apiStatus(waitError, "attach volume %s to server %s", volumeID, nodeID)
+		}
+		return &csi.ControllerPublishVolumeResponse{PublishContext: publishContext}, nil
 	}
-	return &csi.ControllerPublishVolumeResponse{PublishContext: publishContext}, nil
 }
 
 // ControllerUnpublishVolume hot-unplugs the storage from the node's server. A volume that is gone or attached
-// elsewhere is already unpublished from this node.
+// elsewhere is already unpublished from this node. Like ControllerPublishVolume, it waits for an operation still
+// working on the storage, queues behind the server's other attaches and detaches, and waits out an operation of
+// someone else's on the server.
 func (driver *Driver) ControllerUnpublishVolume(ctx context.Context, request *csi.ControllerUnpublishVolumeRequest) (*csi.ControllerUnpublishVolumeResponse, error) {
 	volumeID, nodeID := request.GetVolumeId(), request.GetNodeId()
 	if volumeID == "" {
@@ -537,6 +585,9 @@ func (driver *Driver) ControllerUnpublishVolume(ctx context.Context, request *cs
 	ctx, cancel := driver.operationContext(ctx)
 	defer cancel()
 	volume, getError := driver.options.API.GetVolume(ctx, volumeID)
+	if getError == nil {
+		volume, getError = driver.settleActiveOperation(ctx, volume)
+	}
 	if cloud.IsNotFound(getError) {
 		return &csi.ControllerUnpublishVolumeResponse{}, nil
 	}
@@ -546,17 +597,39 @@ func (driver *Driver) ControllerUnpublishVolume(ctx context.Context, request *cs
 	if volume.ServerID == "" || (nodeID != "" && volume.ServerID != nodeID) {
 		return &csi.ControllerUnpublishVolumeResponse{}, nil
 	}
-	operation, detachError := driver.options.API.DetachVolume(ctx, volumeID)
-	if cloud.IsNotFound(detachError) {
+	serverID := volume.ServerID
+	releaseServer, queueError := driver.queueOnServer(ctx, serverID)
+	if queueError != nil {
+		return nil, apiStatus(queueError, "detach volume %s: waiting for the server's other attaches and detaches", volumeID)
+	}
+	defer releaseServer()
+	for conflicts := 0; ; conflicts++ {
+		operation, detachError := driver.options.API.DetachVolume(ctx, volumeID)
+		if cloud.IsNotFound(detachError) {
+			return &csi.ControllerUnpublishVolumeResponse{}, nil
+		}
+		if cloud.StatusCode(detachError) == http.StatusConflict && conflicts < maximumServerConflicts {
+			wasBusy, awaitError := driver.awaitServer(ctx, serverID)
+			if awaitError != nil {
+				return nil, apiStatus(awaitError, "detach volume %s", volumeID)
+			}
+			if wasBusy {
+				continue
+			}
+			// No operation holds the server: the storage may have been detached meanwhile.
+			current, rereadError := driver.options.API.GetVolume(ctx, volumeID)
+			if cloud.IsNotFound(rereadError) || (rereadError == nil && current.ServerID != serverID) {
+				return &csi.ControllerUnpublishVolumeResponse{}, nil
+			}
+		}
+		if detachError != nil {
+			return nil, apiStatus(detachError, "detach volume %s", volumeID)
+		}
+		if waitError := driver.wait(ctx, operation); waitError != nil {
+			return nil, apiStatus(waitError, "detach volume %s", volumeID)
+		}
 		return &csi.ControllerUnpublishVolumeResponse{}, nil
 	}
-	if detachError != nil {
-		return nil, apiStatus(detachError, "detach volume %s", volumeID)
-	}
-	if waitError := driver.wait(ctx, operation); waitError != nil {
-		return nil, apiStatus(waitError, "detach volume %s", volumeID)
-	}
-	return &csi.ControllerUnpublishVolumeResponse{}, nil
 }
 
 // ValidateVolumeCapabilities confirms single-node writer access, mount or block.

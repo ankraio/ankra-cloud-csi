@@ -294,7 +294,7 @@ func (fake *API) succeeded() cloud.Operation {
 
 // running hands out an operation that is still working on a storage and ends as outcome says.
 func (fake *API) running(volumeID string, outcome settlement) cloud.Operation {
-	operation := cloud.Operation{ID: fake.nextIdentifier("0e"), Status: cloud.OperationStatusRunning}
+	operation := cloud.Operation{ID: fake.nextIdentifier("0e"), Status: cloud.OperationStatusRunning, StorageID: volumeID}
 	fake.operations[operation.ID] = operation
 	outcome.operationID = operation.ID
 	fake.settlements[volumeID] = &outcome
@@ -504,6 +504,9 @@ func (fake *API) AttachVolume(_ context.Context, volumeID string, serverID strin
 	if volume.ServerID != "" {
 		return cloud.Operation{}, cloud.NewError(http.StatusConflict, "the storage is attached to another server")
 	}
+	if fake.serverIsBusy(serverID) {
+		return cloud.Operation{}, cloud.NewError(http.StatusConflict, "the server is busy with another operation")
+	}
 	if volume.Zone != server.Zone {
 		return cloud.Operation{}, cloud.NewError(http.StatusConflict, "the storage and the server are in different zones")
 	}
@@ -537,6 +540,9 @@ func (fake *API) DetachVolume(_ context.Context, volumeID string) (cloud.Operati
 	}
 	if volume.ServerID == "" {
 		return cloud.Operation{}, cloud.NewError(http.StatusConflict, "the storage is not attached")
+	}
+	if fake.serverIsBusy(volume.ServerID) {
+		return cloud.Operation{}, cloud.NewError(http.StatusConflict, "the server is busy with another operation")
 	}
 	volume.ServerID = ""
 	return fake.succeeded(), nil
@@ -707,6 +713,42 @@ func (fake *API) GetOperation(_ context.Context, operationID string) (cloud.Oper
 		return cloud.Operation{}, notFound("operation", operationID)
 	}
 	return operation, nil
+}
+
+// serverIsBusy reports whether an operation is still running on the server: the API runs one at a time and answers
+// 409 to an attach or detach meanwhile.
+func (fake *API) serverIsBusy(serverID string) bool {
+	for _, operation := range fake.operations {
+		if operation.ServerID == serverID && !operation.IsFinished() {
+			return true
+		}
+	}
+	return false
+}
+
+// ListActiveOperations returns the operations still pending or running. One list counts as one read of every storage
+// an operation is working on, as one round of polling did.
+func (fake *API) ListActiveOperations(context.Context) ([]cloud.Operation, error) {
+	fake.mutex.Lock()
+	defer fake.mutex.Unlock()
+	if failure := fake.enter("ListActiveOperations"); failure != nil {
+		return nil, failure
+	}
+	settling := make([]string, 0, len(fake.settlements))
+	for volumeID := range fake.settlements {
+		settling = append(settling, volumeID)
+	}
+	for _, volumeID := range settling {
+		fake.poll(volumeID)
+	}
+	var active []cloud.Operation
+	for _, operation := range fake.operations {
+		if !operation.IsFinished() {
+			active = append(active, operation)
+		}
+	}
+	sort.Slice(active, func(first, second int) bool { return active[first].ID < active[second].ID })
+	return active, nil
 }
 
 // SetOperation stores an operation, so a test can hand out one that is still running.

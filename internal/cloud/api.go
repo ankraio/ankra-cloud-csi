@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -81,10 +80,15 @@ type Server struct {
 
 // Operation is an asynchronous change the API is carrying out.
 type Operation struct {
-	ID     string
+	ID string
+	// Kind is the OperationKind, for example storage.attach.
+	Kind   string
 	Status string
 	Step   string
 	Error  string
+	// ServerID and StorageID are the server and the storage the operation works on, empty when it has none.
+	ServerID  string
+	StorageID string
 }
 
 // IsFinished reports whether the operation reached a final status.
@@ -166,6 +170,9 @@ type API interface {
 
 	GetServer(ctx context.Context, serverID string) (Server, error)
 	GetOperation(ctx context.Context, operationID string) (Operation, error)
+	// ListActiveOperations returns every pending or running operation of the account: one call answers for all the
+	// operations the driver is waiting for (OperationWatcher).
+	ListActiveOperations(ctx context.Context) ([]Operation, error)
 
 	// GetStorageCapacity reads how much new storage of each tier the API takes next to the server: for local-nvme,
 	// the room left in the Ankra Local pool of the server's compute node, by the rule CreateVolume is refused with.
@@ -261,33 +268,5 @@ func NewShortfallError(statusCode int, detail string, reason string) error {
 	return &ankraapi.Error{StatusCode: statusCode, Title: http.StatusText(statusCode), Detail: detail, Body: body}
 }
 
-// ErrOperationFailed is returned by WaitForOperation when the operation ends in failure or is cancelled.
+// ErrOperationFailed is returned by OperationWatcher.Wait when the operation ends in failure or is cancelled.
 var ErrOperationFailed = errors.New("operation did not succeed")
-
-// WaitForOperation polls the operation until it finishes or ctx ends.
-func WaitForOperation(ctx context.Context, api API, operation Operation, interval time.Duration) (Operation, error) {
-	current := operation
-	if current.ID == "" {
-		return current, nil
-	}
-	for {
-		if current.IsFinished() {
-			if current.Status != OperationStatusSucceeded {
-				return current, fmt.Errorf("%w: operation %s %s at step %q: %s", ErrOperationFailed, current.ID, current.Status, current.Step, current.Error)
-			}
-			return current, nil
-		}
-		timer := time.NewTimer(interval)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return current, ctx.Err()
-		case <-timer.C:
-		}
-		refreshed, getError := api.GetOperation(ctx, current.ID)
-		if getError != nil {
-			return current, fmt.Errorf("get operation %s: %w", current.ID, getError)
-		}
-		current = refreshed
-	}
-}

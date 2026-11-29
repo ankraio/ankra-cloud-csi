@@ -477,6 +477,7 @@ spec:
             - --endpoint=unix:///csi/csi.sock
             - --operation-timeout=5m
             - --capacity-cache-ttl=10s
+            - --api-requests-per-minute=0
           env:
             - name: ANKRA_CLOUD_API_URL
               value: "https://cloud.ankra.app"
@@ -550,6 +551,10 @@ spec:
             - --leader-election
             - --leader-election-namespace=kube-system
             - --timeout=6m
+            - --worker-threads=50
+            # Every attach and detach updates its VolumeAttachment; the default 5 a second queues them behind each other.
+            - --kube-api-qps=20
+            - --kube-api-burst=40
           volumeMounts:
             - name: socket-dir
               mountPath: /csi

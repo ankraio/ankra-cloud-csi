@@ -473,13 +473,15 @@ func TestAnAPIReadThatFailsDoesNotEndProvisioningAndALaterCallAdoptsTheStorage(t
 		{"gets no answer", func(api *cloudfake.API, method string) { api.FailWithError(method, errNoAnswer) }},
 		{"is answered 500", func(api *cloudfake.API, method string) { api.FailWith(method, http.StatusInternalServerError) }},
 	}
-	for _, method := range []string{"ListVolumes", "GetVolume", "GetOperation"} {
+	// The wait for the create operation reads the account's active operations (OperationWatcher); a running operation
+	// is never read on its own, so that list is the read that fails on the wait.
+	for _, method := range []string{"ListVolumes", "GetVolume", "ListActiveOperations"} {
 		for _, failure := range failures {
 			t.Run(method+" "+failure.name, func(t *testing.T) {
 				api := cloudfake.New()
 				csiDriver := newTestDriver(t, api, newFakeHost())
 				creates := 0
-				if method == "GetOperation" {
+				if method == "ListActiveOperations" {
 					api.SettleCreates(cloudfake.Never, cloud.StorageStateOnline)
 					creates = 1
 				} else {
