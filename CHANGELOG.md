@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Added
+
+- The COSI driver `cosi.ankra.cloud` (chart `ankra-cloud-cosi` 0.1.0, image
+  `share.ankra.cloud/library/ankra-cloud-cosi:v0.1.0`) for Ankra Cloud object storage, on the COSI `v1alpha1` API
+  (CRDs, controller and provisioner sidecar v0.2.2). A BucketClaim enables object storage in its BucketClass's `zone`
+  and creates an S3 bucket there; a BucketAccess (`authenticationType: Key`) gets the zone's S3 key. Every access in a
+  zone gets the same account key, revoking leaves the key in place, and a bucket is deleted only when it is empty.
+  `deploy/cosi-controller` installs the COSI CRDs and controller with the release image pinned by digest.
+
+## v0.3.3
+
 ### Fixed
 
 - The controller stays inside the API's per-token rate limit instead of meeting it with 429s. A busy CI cluster
@@ -14,25 +25,16 @@ All notable changes to this project are documented here. The format follows
   every refused call was retried at once. Now every request goes through one budget (80% of the limit the API reports,
   `--api-requests-per-minute` to set it), a 429 or a spent window pauses every request until the API says, and the
   refused request is sent again. One list of the account's active operations answers for every wait, concurrent
-  creates share one listing of the storages, and a server read is reused for 5 minutes.
-- `ControllerPublishVolume` waits for an attach already working on the storage. The storage names its server as soon
+  creates share listings of the storages (at most two at a time), and a server read is reused for 5 minutes.
+- `ControllerPublishVolume`, `ControllerUnpublishVolume` and `DeleteVolume` wait for an operation still working on the
+  storage, and answer `UNAVAILABLE` when it cannot be watched to its end. The storage names its server as soon
   as an attach is accepted, so a retry after a timeout answered before the disk was plugged in, and the node gave up
   with `device ... did not appear within 1m0s`.
 - Attaches and detaches of one server are queued, and one refused with 409 while another operation runs on the server
   waits for it and is sent again. The API runs one operation on a server at a time: a pod with three volumes made two
   of three attaches fail and wait out external-attacher's back-off, which grows to minutes.
-- `DeleteVolume` waits for a detach still running on the storage instead of answering `FAILED_PRECONDITION`.
 - external-attacher runs 50 workers (`controller.attacherWorkers`) instead of 10, with 20 Kubernetes API requests a
   second: ten slow attaches no longer hold up every other attach and detach of the cluster.
-
-### Added
-
-- The COSI driver `cosi.ankra.cloud` (chart `ankra-cloud-cosi` 0.1.0, image
-  `share.ankra.cloud/library/ankra-cloud-cosi:v0.1.0`) for Ankra Cloud object storage, on the COSI `v1alpha1` API
-  (CRDs, controller and provisioner sidecar v0.2.2). A BucketClaim enables object storage in its BucketClass's `zone`
-  and creates an S3 bucket there; a BucketAccess (`authenticationType: Key`) gets the zone's S3 key. Every access in a
-  zone gets the same account key, revoking leaves the key in place, and a bucket is deleted only when it is empty.
-  `deploy/cosi-controller` installs the COSI CRDs and controller with the release image pinned by digest.
 
 ## v0.3.2
 
