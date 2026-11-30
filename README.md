@@ -113,7 +113,7 @@ What it does not cover:
 | `image.tag` | the chart's `appVersion` | An immutable tag: `v<semver>` or `sha-<commit>`. |
 | `image.pullPolicy` | `IfNotPresent` | |
 | `imagePullSecrets` | `[]` | |
-| `sidecars.*.image` | pinned | The Kubernetes CSI sidecars. Upgrade them together with the chart. |
+| `sidecars.*.image` | pinned by tag and digest | The Kubernetes CSI sidecars. Upgrade them together with the chart. external-provisioner v6 and external-resizer v2 need Kubernetes 1.34 or newer, the chart's `kubeVersion`. |
 | `sidecars.*.resources` | 10m CPU and 32Mi (controller sidecars) or 16Mi (node sidecars) requested, memory limit 256Mi or 64Mi | No CPU limit, so a burst of attaches is not throttled. |
 | `controller.replicas` | `1` | Each driver process spends its own `apiRequestsPerMinute` budget and the sidecars' leaders may sit in different pods, so with more than one replica set `apiRequestsPerMinute` to a share of the token's limit. |
 | `controller.spreadAcrossNodes` | `true` | With more than one replica, a preferred podAntiAffinity on the hostname, unless `controller.affinity` has its own podAntiAffinity. |

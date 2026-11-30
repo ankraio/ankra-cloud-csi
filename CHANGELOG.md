@@ -7,6 +7,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- Chart `ankra-cloud-csi` 0.5.0-rc.1: the six Kubernetes CSI sidecars move to their current releases, pinned by tag
+  and digest, clearing CVE-2025-68121 and CVE-2026-33186 (CRITICAL), which every earlier chart carries:
+  csi-provisioner v5.2.0 to v6.4.1, csi-attacher v4.8.1 to v4.13.1, csi-resizer v1.13.2 to v2.3.1, csi-snapshotter
+  v8.2.1 to v8.7.1, csi-node-driver-registrar v2.13.0 to v2.18.1, livenessprobe v2.15.0 to v2.20.1. Two cross a major
+  (provisioner 5 to 6, resizer 1 to 2), so the chart's `kubeVersion` is now `>=1.34.0-0` (they need the
+  `storage.k8s.io/v1` VolumeAttributesClass API). The controller's ClusterRole adds `update` on VolumeSnapshots and
+  `update`/`patch` on VolumeGroupSnapshotContents (and their status), as the sidecars' own RBAC asks. It is a
+  pre-release: a new Ankra Cloud cluster does not float onto it, and it is installed by explicit version until
+  provisioning, attach, resize and snapshots are proven on a real cluster; then the same content is released as 0.5.0.
+
 - Chart `ankra-cloud-cosi` 0.2.0: the `ankra-objects-key` BucketAccessClass is no longer created by default
   (`bucketAccessClass.enabled: false`). Every BucketAccess of it gets the account's one S3 key in its zone, which
   opens every bucket of the account there, so anyone allowed to create a BucketAccess in any namespace got all of them.
