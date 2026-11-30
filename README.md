@@ -60,9 +60,12 @@ spec:
 
 - The `CSIDriver` object `csi.ankra.cloud`.
 - A controller Deployment: the driver with the external-provisioner, -attacher, -resizer and -snapshotter sidecars
-  and a liveness probe.
+  and a liveness probe. Every sidecar elects a leader, so `controller.replicas` above 1 runs warm standbys; the chart
+  then adds a PodDisruptionBudget (`maxUnavailable: 1`) and a preferred podAntiAffinity on the hostname.
 - A node DaemonSet: the driver, node-driver-registrar and a liveness probe. It uses the host network, so the metadata
-  service sees the server's own address.
+  service sees the server's own address. The liveness probe's HTTP endpoint is therefore a port on the node: it
+  listens on `127.0.0.1:9809` only, and the kubelet, which probes from the node's own network namespace, asks it
+  there.
 - RBAC for both, and a namespaced Role for the `CSIStorageCapacity` objects while `capacity.enabled`.
 - The StorageClasses `ankra-default` (default), `ankra-standard`, `ankra-maxiops`, `ankra-hdd` and `ankra-local-nvme`.
   All bind on first consumer. `ankra-default` names no tier: each volume gets its zone's default storage tier
@@ -111,7 +114,10 @@ What it does not cover:
 | `image.pullPolicy` | `IfNotPresent` | |
 | `imagePullSecrets` | `[]` | |
 | `sidecars.*.image` | pinned | The Kubernetes CSI sidecars. Upgrade them together with the chart. |
-| `controller.replicas` | `1` | |
+| `sidecars.*.resources` | 10m CPU and 32Mi (controller sidecars) or 16Mi (node sidecars) requested, memory limit 256Mi or 64Mi | No CPU limit, so a burst of attaches is not throttled. |
+| `controller.replicas` | `1` | Each driver process spends its own `apiRequestsPerMinute` budget and the sidecars' leaders may sit in different pods, so with more than one replica set `apiRequestsPerMinute` to a share of the token's limit. |
+| `controller.spreadAcrossNodes` | `true` | With more than one replica, a preferred podAntiAffinity on the hostname, unless `controller.affinity` has its own podAntiAffinity. |
+| `controller.podDisruptionBudget.enabled` | `true` | A PodDisruptionBudget with `maxUnavailable: 1`, rendered only with more than one replica. |
 | `controller.operationTimeout` | `5m` | How long one CSI call waits for an API operation. |
 | `controller.sidecarTimeout` | `6m` | The sidecars' per-call timeout; above `operationTimeout` so the driver answers first. |
 | `controller.apiRequestsPerMinute` | `0` | The driver's budget of Ankra Cloud API requests a minute; `0` spends 80% of the limit the API reports for the token. See [API rate limit](#api-rate-limit). |
@@ -122,6 +128,8 @@ What it does not cover:
 | `capacity.cacheTTL` | `10s` | How long one API read of a node's capacity answers its StorageClasses; keep it below `pollInterval`. |
 | `node.kubeletDir` | `/var/lib/kubelet` | The kubelet's root directory. |
 | `node.maxVolumesPerNode` | `15` | Volumes one server can attach: 16 storage devices less its boot storage. |
+| `node.healthz.port` | `9809` | The node liveness probe's port on the node. |
+| `node.healthz.bindAddress` | `127.0.0.1` | The address it listens on and the kubelet probes; `""` listens on every interface of the node. |
 | `node.resources`, `.nodeSelector`, `.tolerations`, `.priorityClassName` | see `values.yaml` | Scheduling of the node plugin. |
 | `storageClasses` | the zone default and four tiers | `name`, `tier` and `default` per StorageClass; an empty `tier` is the zone's default tier. |
 | `storageClassDefaults.reclaimPolicy` | `Delete` | |
@@ -232,7 +240,7 @@ and the COSI API is still alpha.
    chart, so the CSI driver's Secret serves both:
 
    ```bash
-   helm install ankra-cloud-cosi oci://share.ankra.cloud/charts/ankra-cloud-cosi --version 0.1.0 -n kube-system \
+   helm install ankra-cloud-cosi oci://share.ankra.cloud/charts/ankra-cloud-cosi --version 0.2.0 -n kube-system \
      --set api.existingSecret=ankra-cloud-csi-api --set bucketClass.zone=<zone>
    ```
 
@@ -244,7 +252,8 @@ and the COSI API is still alpha.
 ### Classes and claims
 
 The chart creates the `ankra-objects` BucketClass when `bucketClass.zone` is set, and the `ankra-objects-key`
-BucketAccessClass. Written by hand they are:
+BucketAccessClass only with `bucketAccessClass.enabled=true`: read [Who gets the key](#who-gets-the-key) first.
+Written by hand they are:
 
 ```yaml
 apiVersion: objectstorage.k8s.io/v1alpha1
@@ -292,6 +301,26 @@ The sidecar writes the Secret `uploads-s3` with one key, `BucketInfo`, a JSON do
 `accessSecretKey`, and whose `spec.bucketName` is the bucket's name (see the limitations for when it is not). Use
 path-style addressing. When the zone's endpoint has a certificate from a private CA (`certificate_authority` of
 `GET /v1/object-storage`), the workload must trust that CA itself: COSI's credential format has no field for it.
+
+### Who gets the key
+
+Every BucketAccess of a `cosi.ankra.cloud` BucketAccessClass gets the account's one S3 key in the zone (see
+[Limitations](#limitations)), and that key reads and writes every bucket of the account there: other claims' buckets,
+backup buckets, buckets created outside Kubernetes. So whoever may create a BucketAccess, in any namespace, holds the
+whole zone's object storage. That is why the chart creates no BucketAccessClass unless `bucketAccessClass.enabled` is
+set. Before you create one:
+
+- Grant `create` on `bucketaccesses` (API group `objectstorage.k8s.io`) only to the people and service accounts that
+  may hold the key. Kubernetes' built-in `admin` and `edit` roles do not include the COSI resources, so a namespace
+  admin cannot create one unless a role you wrote, or a wildcard role, grants it. Check with
+  `kubectl auth can-i create bucketaccesses.objectstorage.k8s.io --as=<user> -n <namespace>`.
+- The credentials Secret is written into the BucketAccess's namespace, so everyone who can read Secrets there can read
+  the key too.
+- Use a separate Ankra Cloud account, with its own API token and its own driver release, for workloads that must not
+  see each other's objects, and keep backups in a zone or account no BucketAccessClass hands out.
+
+The driver's own RBAC can create, read, update and delete Secrets by name in every namespace (the sidecar writes the
+credentials Secret wherever the BucketAccess is) but cannot list or watch them.
 
 ### How it maps to the API
 

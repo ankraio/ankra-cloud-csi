@@ -5,6 +5,28 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Security
+
+- Chart `ankra-cloud-cosi` 0.2.0: the `ankra-objects-key` BucketAccessClass is no longer created by default
+  (`bucketAccessClass.enabled: false`). Every BucketAccess of it gets the account's one S3 key in its zone, which
+  opens every bucket of the account there, so anyone allowed to create a BucketAccess in any namespace got all of them.
+  Upgrading removes the class (BucketAccesses already granted keep their Secrets, and the driver's revoke does nothing,
+  so rotate the zone's key to cut them off); set `bucketAccessClass.enabled=true` to keep it. The README says how to
+  restrict who may create BucketAccesses.
+- Chart `ankra-cloud-cosi` 0.2.0: the driver's Secret rule drops `list`, `watch` and `patch`; the sidecar only gets,
+  creates, updates and deletes the Secret a BucketAccess names.
+- Chart `ankra-cloud-csi` 0.4.0: the node plugin's livenessprobe listens on `127.0.0.1:9809` instead of every
+  interface of the node (the pod uses the host network), and the kubelet probes it there (`node.healthz.port`,
+  `node.healthz.bindAddress`).
+
+### Added
+
+- Chart `ankra-cloud-csi` 0.4.0: every sidecar has a CPU and memory request and a memory limit
+  (`sidecars.<name>.resources`). With `controller.replicas` above 1, a PodDisruptionBudget (`maxUnavailable: 1`) and a
+  preferred podAntiAffinity on the hostname (`controller.podDisruptionBudget.enabled`, `controller.spreadAcrossNodes`).
+- Both charts: `values.schema.json` (types only; unknown keys are still accepted) and helm-unittest suites under
+  `tests/`, which the packaged charts leave out.
+
 ### Added
 
 - The COSI driver `cosi.ankra.cloud` (chart `ankra-cloud-cosi` 0.1.0, image

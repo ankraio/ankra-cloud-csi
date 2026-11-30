@@ -10,7 +10,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 ---
 # Source: ankra-cloud-csi/templates/rbac.yaml
 apiVersion: v1
@@ -23,7 +23,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 ---
 # Source: ankra-cloud-csi/templates/storageclasses.yaml
 apiVersion: storage.k8s.io/v1
@@ -35,7 +35,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
   annotations:
     storageclass.kubernetes.io/is-default-class: "true"
 provisioner: csi.ankra.cloud
@@ -56,7 +56,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 provisioner: csi.ankra.cloud
 parameters:
   tier: "standard"
@@ -76,7 +76,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 provisioner: csi.ankra.cloud
 parameters:
   tier: "maxiops"
@@ -96,7 +96,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 provisioner: csi.ankra.cloud
 parameters:
   tier: "hdd"
@@ -116,7 +116,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 provisioner: csi.ankra.cloud
 parameters:
   tier: "local-nvme"
@@ -137,7 +137,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 rules:
   - apiGroups: [""]
     resources: ["persistentvolumes"]
@@ -186,7 +186,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 subjects:
   - kind: ServiceAccount
     name: ankra-cloud-csi-controller
@@ -208,7 +208,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 rules:
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
@@ -227,7 +227,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 rules:
   - apiGroups: ["storage.k8s.io"]
     resources: ["csistoragecapacities"]
@@ -250,7 +250,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 subjects:
   - kind: ServiceAccount
     name: ankra-cloud-csi-controller
@@ -271,7 +271,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 subjects:
   - kind: ServiceAccount
     name: ankra-cloud-csi-controller
@@ -292,7 +292,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
     app.kubernetes.io/component: node
 spec:
   selector:
@@ -311,7 +311,7 @@ spec:
         app.kubernetes.io/instance: ankra-cloud-csi
         app.kubernetes.io/version: "v0.3.4"
         app.kubernetes.io/managed-by: Helm
-        helm.sh/chart: ankra-cloud-csi-0.3.4
+        helm.sh/chart: ankra-cloud-csi-0.4.0
         app.kubernetes.io/component: node
     spec:
       serviceAccountName: ankra-cloud-csi-node
@@ -345,6 +345,8 @@ spec:
               containerPort: 9809
           livenessProbe:
             httpGet:
+              # hostNetwork: the kubelet probes from the node's own network namespace, where the livenessprobe listens.
+              host: "127.0.0.1"
               path: /healthz
               port: healthz
             initialDelaySeconds: 10
@@ -391,11 +393,17 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          resources:
+            limits:
+              memory: 64Mi
+            requests:
+              cpu: 10m
+              memory: 16Mi
         - name: liveness-probe
           image: registry.k8s.io/sig-storage/livenessprobe:v2.15.0
           args:
             - --csi-address=/csi/csi.sock
-            - --http-endpoint=:9809
+            - --http-endpoint=127.0.0.1:9809
           volumeMounts:
             - name: plugin-dir
               mountPath: /csi
@@ -404,6 +412,12 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          resources:
+            limits:
+              memory: 64Mi
+            requests:
+              cpu: 10m
+              memory: 16Mi
       volumes:
         - name: plugin-dir
           hostPath:
@@ -437,7 +451,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
     app.kubernetes.io/component: controller
 spec:
   replicas: 1
@@ -453,7 +467,7 @@ spec:
         app.kubernetes.io/instance: ankra-cloud-csi
         app.kubernetes.io/version: "v0.3.4"
         app.kubernetes.io/managed-by: Helm
-        helm.sh/chart: ankra-cloud-csi-0.3.4
+        helm.sh/chart: ankra-cloud-csi-0.4.0
         app.kubernetes.io/component: controller
     spec:
       serviceAccountName: ankra-cloud-csi-controller
@@ -544,6 +558,12 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 10m
+              memory: 32Mi
         - name: csi-attacher
           image: registry.k8s.io/sig-storage/csi-attacher:v4.8.1
           args:
@@ -563,6 +583,12 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 10m
+              memory: 32Mi
         - name: csi-resizer
           image: registry.k8s.io/sig-storage/csi-resizer:v1.13.2
           args:
@@ -579,6 +605,12 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 10m
+              memory: 32Mi
         - name: csi-snapshotter
           image: registry.k8s.io/sig-storage/csi-snapshotter:v8.2.1
           args:
@@ -595,6 +627,12 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          resources:
+            limits:
+              memory: 256Mi
+            requests:
+              cpu: 10m
+              memory: 32Mi
         - name: liveness-probe
           image: registry.k8s.io/sig-storage/livenessprobe:v2.15.0
           args:
@@ -608,6 +646,12 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          resources:
+            limits:
+              memory: 64Mi
+            requests:
+              cpu: 10m
+              memory: 16Mi
       volumes:
         - name: socket-dir
           emptyDir: {}
@@ -622,7 +666,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-csi
     app.kubernetes.io/version: "v0.3.4"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.3.4
+    helm.sh/chart: ankra-cloud-csi-0.4.0
 spec:
   attachRequired: true
   podInfoOnMount: false

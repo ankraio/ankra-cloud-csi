@@ -10,13 +10,16 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-cosi
     app.kubernetes.io/version: "v0.1.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-cosi-0.1.0
-
+    helm.sh/chart: ankra-cloud-cosi-0.2.0
 ---
 # Source: ankra-cloud-cosi/templates/rbac.yaml
 # What the objectstorage provisioner sidecar reads and writes: Buckets and BucketAccesses with their status, the
 # BucketClaims it marks ready, the classes it reads parameters from, the credential Secrets it creates in the
 # BucketAccess's namespace, and events.
+#
+# Secrets: the sidecar (v0.2.2, sidecar/pkg/bucketaccess) gets, creates, updates (its finalizer) and deletes the one
+# Secret a BucketAccess names, by name, and runs no informer on Secrets, so it neither lists nor watches them. The
+# Secret lives in the BucketAccess's namespace, which can be any namespace, so the rule stays cluster-wide.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -26,7 +29,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-cosi
     app.kubernetes.io/version: "v0.1.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-cosi-0.1.0
+    helm.sh/chart: ankra-cloud-cosi-0.2.0
 rules:
   - apiGroups: ["objectstorage.k8s.io"]
     resources: ["buckets", "bucketaccesses", "bucketclaims"]
@@ -39,11 +42,10 @@ rules:
     verbs: ["get", "list", "watch"]
   - apiGroups: [""]
     resources: ["secrets"]
-    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+    verbs: ["get", "create", "update", "delete"]
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["get", "list", "watch", "create", "update", "patch"]
-
 ---
 # Source: ankra-cloud-cosi/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -55,7 +57,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-cosi
     app.kubernetes.io/version: "v0.1.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-cosi-0.1.0
+    helm.sh/chart: ankra-cloud-cosi-0.2.0
 subjects:
   - kind: ServiceAccount
     name: ankra-cloud-cosi
@@ -64,7 +66,6 @@ roleRef:
   kind: ClusterRole
   name: ankra-cloud-cosi
   apiGroup: rbac.authorization.k8s.io
-
 ---
 # Source: ankra-cloud-cosi/templates/rbac.yaml
 # The sidecar's leader election lease, in the release namespace (POD_NAMESPACE).
@@ -78,12 +79,11 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-cosi
     app.kubernetes.io/version: "v0.1.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-cosi-0.1.0
+    helm.sh/chart: ankra-cloud-cosi-0.2.0
 rules:
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
     verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
-
 ---
 # Source: ankra-cloud-cosi/templates/rbac.yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -96,7 +96,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-cosi
     app.kubernetes.io/version: "v0.1.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-cosi-0.1.0
+    helm.sh/chart: ankra-cloud-cosi-0.2.0
 subjects:
   - kind: ServiceAccount
     name: ankra-cloud-cosi
@@ -105,7 +105,6 @@ roleRef:
   kind: Role
   name: ankra-cloud-cosi-leader-election
   apiGroup: rbac.authorization.k8s.io
-
 ---
 # Source: ankra-cloud-cosi/templates/deployment.yaml
 apiVersion: apps/v1
@@ -118,7 +117,7 @@ metadata:
     app.kubernetes.io/instance: ankra-cloud-cosi
     app.kubernetes.io/version: "v0.1.0"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-cosi-0.1.0
+    helm.sh/chart: ankra-cloud-cosi-0.2.0
 spec:
   replicas: 1
   selector:
@@ -132,7 +131,7 @@ spec:
         app.kubernetes.io/instance: ankra-cloud-cosi
         app.kubernetes.io/version: "v0.1.0"
         app.kubernetes.io/managed-by: Helm
-        helm.sh/chart: ankra-cloud-cosi-0.1.0
+        helm.sh/chart: ankra-cloud-cosi-0.2.0
     spec:
       serviceAccountName: ankra-cloud-cosi
       tolerations:
