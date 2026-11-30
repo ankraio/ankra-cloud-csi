@@ -497,9 +497,9 @@ func (driver *Driver) DeleteVolume(ctx context.Context, request *csi.DeleteVolum
 //
 // An operation still working on the storage is waited for first: an attach a timed-out call left running is the
 // attach this call wants, and the storage names its server as soon as the attach is accepted, before the disk is
-// plugged in, so answering then would send the node looking for a disk that is not there yet. Attaches and detaches of
-// one server are queued (queueOnServer), and an attach the API refuses because the server is busy with an operation of
-// someone else's waits for that operation and is asked again.
+// plugged in, so answering then would send the node looking for a disk that is not there yet. The attaches and detaches
+// of one server run at once, as the API runs them; an attach the API refuses because an operation holds the server (a
+// start, stop, reboot, resize, ...) waits for that operation and is asked again.
 func (driver *Driver) ControllerPublishVolume(ctx context.Context, request *csi.ControllerPublishVolumeRequest) (*csi.ControllerPublishVolumeResponse, error) {
 	volumeID, nodeID := request.GetVolumeId(), request.GetNodeId()
 	if volumeID == "" {
@@ -542,11 +542,6 @@ func (driver *Driver) ControllerPublishVolume(ctx context.Context, request *csi.
 	if volume.ServerID != "" {
 		return nil, status.Errorf(codes.FailedPrecondition, "volume %s is attached to server %s; it is single-node", volumeID, volume.ServerID)
 	}
-	releaseServer, queueError := driver.queueOnServer(ctx, nodeID)
-	if queueError != nil {
-		return nil, apiStatus(queueError, "attach volume %s to server %s: waiting for the server's other attaches and detaches", volumeID, nodeID)
-	}
-	defer releaseServer()
 	for conflicts := 0; ; conflicts++ {
 		operation, attachError := driver.options.API.AttachVolume(ctx, volumeID, nodeID)
 		if cloud.StatusCode(attachError) == http.StatusConflict && conflicts < maximumServerConflicts {
@@ -570,8 +565,7 @@ func (driver *Driver) ControllerPublishVolume(ctx context.Context, request *csi.
 
 // ControllerUnpublishVolume hot-unplugs the storage from the node's server. A volume that is gone or attached
 // elsewhere is already unpublished from this node. Like ControllerPublishVolume, it waits for an operation still
-// working on the storage, queues behind the server's other attaches and detaches, and waits out an operation of
-// someone else's on the server.
+// working on the storage first, and waits out an operation that holds the server.
 func (driver *Driver) ControllerUnpublishVolume(ctx context.Context, request *csi.ControllerUnpublishVolumeRequest) (*csi.ControllerUnpublishVolumeResponse, error) {
 	volumeID, nodeID := request.GetVolumeId(), request.GetNodeId()
 	if volumeID == "" {
@@ -598,11 +592,6 @@ func (driver *Driver) ControllerUnpublishVolume(ctx context.Context, request *cs
 		return &csi.ControllerUnpublishVolumeResponse{}, nil
 	}
 	serverID := volume.ServerID
-	releaseServer, queueError := driver.queueOnServer(ctx, serverID)
-	if queueError != nil {
-		return nil, apiStatus(queueError, "detach volume %s: waiting for the server's other attaches and detaches", volumeID)
-	}
-	defer releaseServer()
 	for conflicts := 0; ; conflicts++ {
 		operation, detachError := driver.options.API.DetachVolume(ctx, volumeID)
 		if cloud.IsNotFound(detachError) {

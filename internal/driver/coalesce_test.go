@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -33,6 +34,16 @@ func expectStillWaiting(t *testing.T, done chan error, what string) {
 		t.Fatalf("%s answered before the operation ended: %v", what, callError)
 	default:
 	}
+}
+
+func unpublishInBackground(csiDriver *Driver, volumeID string) chan error {
+	done := make(chan error, 1)
+	go func() {
+		_, unpublishError := csiDriver.ControllerUnpublishVolume(context.Background(), &csi.ControllerUnpublishVolumeRequest{
+			VolumeId: volumeID, NodeId: testServerID})
+		done <- unpublishError
+	}()
+	return done
 }
 
 func expectDone(t *testing.T, done chan error, what string) {
@@ -68,8 +79,9 @@ func TestControllerPublishWaitsForTheAttachAlreadyWorkingOnTheStorage(t *testing
 	}
 }
 
-// The API runs one operation on a server at a time and answers 409 to an attach meanwhile. The attach waits for the
-// other operation and is asked again, instead of going back to the attacher's growing back-off.
+// An operation that has the server to itself (a start here; also a stop, reboot, resize, ...) makes the API answer 409
+// to an attach meanwhile. The attach waits for that operation and is asked again, instead of going back to the
+// attacher's growing back-off.
 func TestControllerPublishWaitsOutAnotherOperationOnTheServer(t *testing.T) {
 	api := cloudfake.New()
 	csiDriver := newTestDriver(t, api, newFakeHost())
@@ -214,19 +226,125 @@ func TestControllerPublishAnswersTheConflictWhenTheServerCannotBeRead(t *testing
 	expectCode(t, publishError, codes.FailedPrecondition)
 }
 
-func TestServerQueuesAreDroppedOnceNobodyUsesThem(t *testing.T) {
-	csiDriver := newTestDriver(t, cloudfake.New(), newFakeHost())
-	release, queueError := csiDriver.queueOnServer(context.Background(), testServerID)
-	if queueError != nil {
-		t.Fatalf("queueOnServer: %v", queueError)
+// heldMovesAPI leaves every attach and detach running, as the API's hot-plug does, until the test lets them end.
+type heldMovesAPI struct {
+	*cloudfake.API
+	mutex sync.Mutex
+	held  []cloud.Operation
+}
+
+func (api *heldMovesAPI) hold(operation cloud.Operation, kind string, volumeID string, serverID string) cloud.Operation {
+	operation.Kind, operation.Status, operation.ServerID, operation.StorageID = kind, cloud.OperationStatusRunning, serverID, volumeID
+	api.SetOperation(operation)
+	api.mutex.Lock()
+	defer api.mutex.Unlock()
+	api.held = append(api.held, operation)
+	return operation
+}
+
+func (api *heldMovesAPI) AttachVolume(ctx context.Context, volumeID string, serverID string) (cloud.Operation, error) {
+	operation, attachError := api.API.AttachVolume(ctx, volumeID, serverID)
+	if attachError != nil {
+		return operation, attachError
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
-	defer cancel()
-	if _, waitError := csiDriver.queueOnServer(ctx, testServerID); waitError == nil {
-		t.Fatal("a second call got the server's turn while the first held it")
+	return api.hold(operation, cloud.OperationKindStorageAttach, volumeID, serverID), nil
+}
+
+func (api *heldMovesAPI) DetachVolume(ctx context.Context, volumeID string) (cloud.Operation, error) {
+	volume, _ := api.Volume(volumeID)
+	operation, detachError := api.API.DetachVolume(ctx, volumeID)
+	if detachError != nil {
+		return operation, detachError
 	}
-	release()
-	if queues := len(csiDriver.serverQueues.slots); queues != 0 {
-		t.Fatalf("%d server queues left after every call ended, want none", queues)
+	return api.hold(operation, cloud.OperationKindStorageDetach, volumeID, volume.ServerID), nil
+}
+
+func (api *heldMovesAPI) running() int {
+	api.mutex.Lock()
+	defer api.mutex.Unlock()
+	return len(api.held)
+}
+
+// finish ends every attach and detach that is running.
+func (api *heldMovesAPI) finish() {
+	api.mutex.Lock()
+	held := api.held
+	api.held = nil
+	api.mutex.Unlock()
+	for _, operation := range held {
+		operation.Status = cloud.OperationStatusSucceeded
+		api.SetOperation(operation)
+	}
+}
+
+func waitUntilRunning(t *testing.T, api *heldMovesAPI, want int, what string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for api.running() < want {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d of %d operations running: %s", api.running(), want, what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// The API runs any number of attaches and detaches on one server at once (ankra-cloud migration 0201). A CI node that
+// mounts the volumes of a new pod while the volume of a finished one is unplugged sends all of them, instead of each
+// one waiting out the hot-plug before it.
+func TestTheAttachesAndDetachesOfOneServerRunAtOnce(t *testing.T) {
+	fake := cloudfake.New()
+	fake.AddServer(cloud.Server{ID: testServerID, Zone: testZone, State: "running"})
+	api := &heldMovesAPI{API: fake}
+	csiDriver, newError := New(Options{Mode: ModeController, API: api, DefaultZone: testZone,
+		OperationPollInterval: time.Millisecond, OperationTimeout: 5 * time.Second})
+	if newError != nil {
+		t.Fatalf("New: %v", newError)
+	}
+	volumes := make([]string, 3)
+	for index := range volumes {
+		created, createError := csiDriver.CreateVolume(context.Background(),
+			createRequest(fmt.Sprintf("pvc-move-%d", index), gibibyte, nil))
+		if createError != nil {
+			t.Fatalf("CreateVolume: %v", createError)
+		}
+		volumes[index] = created.GetVolume().GetVolumeId()
+	}
+	attached := publishInBackground(csiDriver, volumes[2])
+	waitUntilRunning(t, api, 1, "the attach of the volume detached next")
+	api.finish()
+	expectDone(t, attached, "ControllerPublishVolume")
+
+	calls := []chan error{publishInBackground(csiDriver, volumes[0]), publishInBackground(csiDriver, volumes[1]),
+		unpublishInBackground(csiDriver, volumes[2])}
+	waitUntilRunning(t, api, 3, "two attaches and a detach of one server")
+	for _, call := range calls {
+		expectStillWaiting(t, call, "an attach or detach")
+	}
+	api.finish()
+	for _, call := range calls {
+		expectDone(t, call, "an attach or detach")
+	}
+	if attaches, detaches := fake.Calls("AttachVolume"), fake.Calls("DetachVolume"); attaches != 3 || detaches != 1 {
+		t.Fatalf("%d attach and %d detach calls, want 3 and 1: none refused", attaches, detaches)
+	}
+}
+
+// The API never refuses an attach because of another volume's attach or detach, so a 409 is not waited out on one:
+// the refusal is the answer at once (FAILED_PRECONDITION, which the attacher retries).
+func TestControllerPublishDoesNotWaitForAnotherVolumesAttach(t *testing.T) {
+	api := cloudfake.New()
+	csiDriver := newTestDriver(t, api, newFakeHost())
+	created, createError := csiDriver.CreateVolume(context.Background(), createRequest("pvc-beside", gibibyte, nil))
+	if createError != nil {
+		t.Fatalf("CreateVolume: %v", createError)
+	}
+	api.SetOperation(cloud.Operation{ID: "0e-beside", Kind: cloud.OperationKindStorageAttach,
+		Status: cloud.OperationStatusRunning, ServerID: testServerID, StorageID: "01a0d058-e588-7fff-8000-000000000399"})
+	api.FailWith("AttachVolume", http.StatusConflict)
+	_, publishError := csiDriver.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
+		VolumeId: created.GetVolume().GetVolumeId(), NodeId: testServerID, VolumeCapability: mountCapability()})
+	expectCode(t, publishError, codes.FailedPrecondition)
+	if attaches := api.Calls("AttachVolume"); attaches != 1 {
+		t.Fatalf("%d attach calls, want the one refused", attaches)
 	}
 }

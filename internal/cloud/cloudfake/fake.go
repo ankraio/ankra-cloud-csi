@@ -715,11 +715,12 @@ func (fake *API) GetOperation(_ context.Context, operationID string) (cloud.Oper
 	return operation, nil
 }
 
-// serverIsBusy reports whether an operation is still running on the server: the API runs one at a time and answers
-// 409 to an attach or detach meanwhile.
+// serverIsBusy reports whether an operation that has the server to itself is still running on it: the API answers 409
+// to an attach or detach meanwhile. Other attaches and detaches of the server do not count; the API runs any number of
+// them at once (ankra-cloud migration 0201).
 func (fake *API) serverIsBusy(serverID string) bool {
 	for _, operation := range fake.operations {
-		if operation.ServerID == serverID && !operation.IsFinished() {
+		if operation.ServerID == serverID && operation.HoldsServer() && !operation.IsFinished() {
 			return true
 		}
 	}

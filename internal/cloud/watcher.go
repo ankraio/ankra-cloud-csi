@@ -86,8 +86,9 @@ func (watcher *OperationWatcher) Wait(ctx context.Context, operation Operation) 
 	}
 }
 
-// ActiveOperationOnServer lists the account's active operations now and returns one working on the server.
-func (watcher *OperationWatcher) ActiveOperationOnServer(ctx context.Context, serverID string) (Operation, bool, error) {
+// OperationHoldingServer lists the account's active operations now and returns one that has the server to itself
+// (Operation.HoldsServer). The server's attaches and detaches are not among them: they run beside each other.
+func (watcher *OperationWatcher) OperationHoldingServer(ctx context.Context, serverID string) (Operation, bool, error) {
 	watcher.mutex.Lock()
 	perEach := watcher.perEach
 	watcher.mutex.Unlock()
@@ -99,7 +100,7 @@ func (watcher *OperationWatcher) ActiveOperationOnServer(ctx context.Context, se
 		return Operation{}, false, listError
 	}
 	for _, operation := range active {
-		if operation.ServerID == serverID {
+		if operation.ServerID == serverID && operation.HoldsServer() {
 			return operation, true, nil
 		}
 	}
@@ -270,7 +271,7 @@ func (watcher *OperationWatcher) failedRead(operationID string) bool {
 	return entry.failedReads >= maximumFailedRounds
 }
 
-// ErrListUnsupported is ActiveOperationOnServer's answer when the API does not list the account's operations for this
+// ErrListUnsupported is OperationHoldingServer's answer when the API does not list the account's operations for this
 // token.
 var ErrListUnsupported = errors.New("the API does not list the account's operations for this token")
 

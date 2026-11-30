@@ -124,61 +124,17 @@ func (driver *Driver) requireServer(ctx context.Context, serverID string) error 
 	return nil
 }
 
-// serverQueues serialises the attaches and detaches of one server. The API runs one operation on a server at a time
-// and answers 409 to the next; a pod that mounts three volumes made three attaches race, two of them were refused and
-// went back to the attacher, which tries again only after a back-off that grows to minutes. Queued here, each starts
-// the moment the one before it ends.
-type serverQueues struct {
-	mutex sync.Mutex
-	slots map[string]*serverSlot
-}
-
-// serverSlot is one server's queue; users counts the calls holding or waiting for it, and the slot goes when none do.
-type serverSlot struct {
-	turn  chan struct{}
-	users int
-}
-
-func (driver *Driver) queueOnServer(ctx context.Context, serverID string) (func(), error) {
-	queues := &driver.serverQueues
-	queues.mutex.Lock()
-	slot, isKnown := queues.slots[serverID]
-	if !isKnown {
-		slot = &serverSlot{turn: make(chan struct{}, 1)}
-		queues.slots[serverID] = slot
-	}
-	slot.users++
-	queues.mutex.Unlock()
-	leave := func() {
-		queues.mutex.Lock()
-		defer queues.mutex.Unlock()
-		slot.users--
-		if slot.users == 0 {
-			delete(queues.slots, serverID)
-		}
-	}
-	select {
-	case slot.turn <- struct{}{}:
-		return func() {
-			<-slot.turn
-			leave()
-		}, nil
-	case <-ctx.Done():
-		leave()
-		return nil, ctx.Err()
-	}
-}
-
-// maximumServerConflicts is how many times one attach or detach waits for another operation on the server and asks
+// maximumServerConflicts is how many times one attach or detach waits for an operation that holds the server and asks
 // again before the 409 is the answer.
 const maximumServerConflicts = 10
 
-// awaitServer waits for an operation the API is running on the server, if there is one, and reports whether it found
-// one: the caller's attach or detach was refused because of it and can be asked again. When the active operations
-// cannot be listed, it finds none, and the API's 409 is the caller's answer (FAILED_PRECONDITION, which the sidecar
-// retries) rather than the list's error.
+// awaitServer waits for an operation that has the server to itself (a start, stop, reboot, resize, ...), if one runs,
+// and reports whether it found one: the caller's attach or detach was refused because of it and can be asked again.
+// The server's other attaches and detaches are never waited for: the API runs any number of them at once, so they are
+// not why it refused. When the active operations cannot be listed, it finds none, and the API's 409 is the caller's
+// answer (FAILED_PRECONDITION, which the sidecar retries) rather than the list's error.
 func (driver *Driver) awaitServer(ctx context.Context, serverID string) (bool, error) {
-	operation, isBusy, listError := driver.watcher.ActiveOperationOnServer(ctx, serverID)
+	operation, isBusy, listError := driver.watcher.OperationHoldingServer(ctx, serverID)
 	if listError != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()
@@ -190,7 +146,7 @@ func (driver *Driver) awaitServer(ctx context.Context, serverID string) (bool, e
 	if !isBusy {
 		return false, nil
 	}
-	driver.logger.Info("the server is busy with another operation; waiting for it", "server", serverID,
+	driver.logger.Info("an operation holds the server; the attach or detach waits for it", "server", serverID,
 		"operation", operation.ID, "kind", operation.Kind)
 	if _, waitError := driver.watcher.Wait(ctx, operation); waitError != nil && ctx.Err() != nil {
 		return false, waitError
