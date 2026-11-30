@@ -14,6 +14,18 @@ All notable changes to this project are documented here. The format follows
   zone gets the same account key, revoking leaves the key in place, and a bucket is deleted only when it is empty.
   `deploy/cosi-controller` installs the COSI CRDs and controller with the release image pinned by digest.
 
+## v0.3.4
+
+### Fixed
+
+- The attaches and detaches of one server run at once again. v0.3.3 queued them, each holding the server until its
+  hot-plug ended, on the premise that the API runs one operation on a server at a time; the API has run any number of
+  storage attaches and detaches on one server together since 2026-11-10, and keeps only its other operations (start,
+  stop, reboot, resize, ...) apart from them. On a busy CI node the calls waited in line behind slow hot-plugs and
+  `ControllerPublishVolume` and `ControllerUnpublishVolume` ran out their deadline. An attach or detach refused with 409
+  still waits for an operation that holds the server and is sent again, and no longer waits for another volume's
+  attach or detach, which is never why the API refused it.
+
 ## v0.3.3
 
 ### Fixed

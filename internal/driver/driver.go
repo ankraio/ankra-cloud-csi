@@ -110,10 +110,9 @@ type Driver struct {
 	capacities   capacityCache
 	now          func() time.Time
 	// watcher waits for every API operation with one poll for all of them.
-	watcher      *cloud.OperationWatcher
-	listing      volumeListing
-	servers      serverCache
-	serverQueues serverQueues
+	watcher *cloud.OperationWatcher
+	listing volumeListing
+	servers serverCache
 }
 
 // New validates the options and builds a Driver.
@@ -160,10 +159,9 @@ func New(options Options) (*Driver, error) {
 		logger = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
 	return &Driver{options: options, logger: logger, now: time.Now,
-		capacities:   capacityCache{entries: map[string]capacityEntry{}, refusals: map[string]string{}},
-		watcher:      cloud.NewOperationWatcher(options.API, options.OperationPollInterval, logger),
-		servers:      serverCache{seen: map[string]time.Time{}},
-		serverQueues: serverQueues{slots: map[string]*serverSlot{}}}, nil
+		capacities: capacityCache{entries: map[string]capacityEntry{}, refusals: map[string]string{}},
+		watcher:    cloud.NewOperationWatcher(options.API, options.OperationPollInterval, logger),
+		servers:    serverCache{seen: map[string]time.Time{}}}, nil
 }
 
 func (options Options) servesController() bool {

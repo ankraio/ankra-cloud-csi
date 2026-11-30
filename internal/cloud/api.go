@@ -91,6 +91,21 @@ type Operation struct {
 	StorageID string
 }
 
+// The storage moves. The API runs any number of them on one server at once (ankra-cloud migration 0201), each storage
+// still alone in its own operation.
+const (
+	OperationKindStorageAttach = "storage.attach"
+	OperationKindStorageDetach = "storage.detach"
+)
+
+// HoldsServer reports whether the operation has its server to itself: every operation that names a server except a
+// storage move (start, stop, reboot, resize, rebuild, relocate, ...). While one is active, the API refuses an attach or
+// detach on that server with 409; it never refuses one because of another storage move.
+func (operation Operation) HoldsServer() bool {
+	return operation.ServerID != "" && operation.Kind != OperationKindStorageAttach &&
+		operation.Kind != OperationKindStorageDetach
+}
+
 // IsFinished reports whether the operation reached a final status.
 func (operation Operation) IsFinished() bool {
 	switch operation.Status {
