@@ -50,7 +50,7 @@ helm-lint:
 	helm lint --strict $(COSI_CHART) --set api.existingSecret=ankra-cloud-csi-api --set bucketClass.zone=fsn1 \
 		--set bucketClass.bucketNamePrefix=team-a
 	$(COSI_RENDER) --api-versions $(COSI_API) --set bucketClass.zone=fsn1 --show-only templates/bucketclass.yaml >/dev/null
-	$(COSI_RENDER) --api-versions $(COSI_API) --show-only templates/bucketaccessclass.yaml >/dev/null
+	$(COSI_RENDER) --api-versions $(COSI_API) --set bucketAccessClass.enabled=true --show-only templates/bucketaccessclass.yaml >/dev/null
 	@rendered="$$(mktemp -d)"; \
 	$(RENDER) > "$$rendered/ankra-cloud-csi.yaml"; \
 	$(RENDER) --api-versions snapshot.storage.k8s.io/v1/VolumeSnapshotClass --show-only templates/volumesnapshotclass.yaml > "$$rendered/volumesnapshotclass.yaml"; \
