@@ -64,6 +64,7 @@ var Operations = map[string]OperationSpec{
 	"create_monitoring_credential":               {ID: "create_monitoring_credential", Method: "POST", Path: "/admin/v1/monitoring/credentials", Tag: "monitoring", Summary: "Mint the read-only scrape credential for the cluster whose Prometheus scrapes the cloud (admin staff).", Security: []string{"staffCsrfHeader+staffSession"}, PathParameters: []string{}, QueryParameters: []string{}, BodyMediaType: "application/json", Permission: "", OperatorScope: "", StaffRole: "admin", IsCredentialRead: false},
 	"create_network":                             {ID: "create_network", Method: "POST", Path: "/v1/networks", Tag: "network", Summary: "Create a private network.", Security: []string{"apiToken", "csrfHeader+sessionCookie"}, PathParameters: []string{}, QueryParameters: []string{}, BodyMediaType: "application/json", Permission: "operate", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
 	"create_node_agent_artifact":                 {ID: "create_node_agent_artifact", Method: "PUT", Path: "/v1/node-agent-artifacts/{version}", Tag: "host", Summary: "Upload an ankra-node build for the maintenance operation to install (operator only).", Security: []string{"operatorToken"}, PathParameters: []string{"version"}, QueryParameters: []string{"commit"}, BodyMediaType: "application/octet-stream", Permission: "", OperatorScope: "maintenance", StaffRole: "", IsCredentialRead: false},
+	"create_object_storage_bucket_key":           {ID: "create_object_storage_bucket_key", Method: "POST", Path: "/v1/object-storage/{zone}/bucket-keys", Tag: "object_storage", Summary: "Create an S3 key that opens one bucket.", Security: []string{"apiToken", "csrfHeader+sessionCookie"}, PathParameters: []string{"zone"}, QueryParameters: []string{}, BodyMediaType: "application/json", Permission: "operate", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
 	"create_payment_setup_session":               {ID: "create_payment_setup_session", Method: "POST", Path: "/v1/account/billing/setup-session", Tag: "payment", Summary: "Start Stripe's hosted page for saving a payment method.", Security: []string{"apiToken", "csrfHeader+sessionCookie"}, PathParameters: []string{}, QueryParameters: []string{}, BodyMediaType: "", Permission: "billing.manage", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
 	"create_platform_billing_approval":           {ID: "create_platform_billing_approval", Method: "POST", Path: "/platform/v1/organisations/{organisation_id}/billing-approval", Tag: "platform_credential", Summary: "Apply a verified organisation owner's approval of paid usage.", Security: []string{"platformServiceToken"}, PathParameters: []string{"organisation_id"}, QueryParameters: []string{}, BodyMediaType: "application/json", Permission: "", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
 	"create_platform_billing_customer":           {ID: "create_platform_billing_customer", Method: "POST", Path: "/platform/v1/organisations/{organisation_id}/billing-customer", Tag: "platform_credential", Summary: "Ensure one billing customer for Cloud and Platform.", Security: []string{"platformServiceToken"}, PathParameters: []string{"organisation_id"}, QueryParameters: []string{}, BodyMediaType: "", Permission: "", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
@@ -280,6 +281,7 @@ var Operations = map[string]OperationSpec{
 	"list_node_agent_artifacts":                  {ID: "list_node_agent_artifacts", Method: "GET", Path: "/v1/node-agent-artifacts", Tag: "host", Summary: "The node agent builds the artefact store holds, in version order (operator only).", Security: []string{"operatorToken"}, PathParameters: []string{}, QueryParameters: []string{"cursor", "limit"}, BodyMediaType: "", Permission: "", OperatorScope: "read", StaffRole: "", IsCredentialRead: false},
 	"list_notifications":                         {ID: "list_notifications", Method: "GET", Path: "/v1/notifications", Tag: "notification", Summary: "List the account's notifications, newest first.", Security: []string{"apiToken", "sessionCookie"}, PathParameters: []string{}, QueryParameters: []string{"cursor", "limit", "unread"}, BodyMediaType: "", Permission: "read", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
 	"list_object_storage":                        {ID: "list_object_storage", Method: "GET", Path: "/v1/object-storage", Tag: "object_storage", Summary: "List the zones the account enabled object storage in, with their usage.", Security: []string{"apiToken", "sessionCookie"}, PathParameters: []string{}, QueryParameters: []string{}, BodyMediaType: "", Permission: "read", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
+	"list_object_storage_bucket_keys":            {ID: "list_object_storage_bucket_keys", Method: "GET", Path: "/v1/object-storage/{zone}/bucket-keys", Tag: "object_storage", Summary: "List the S3 keys that open one bucket each.", Security: []string{"apiToken", "sessionCookie"}, PathParameters: []string{"zone"}, QueryParameters: []string{}, BodyMediaType: "", Permission: "read", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
 	"list_operations":                            {ID: "list_operations", Method: "GET", Path: "/v1/operations", Tag: "server", Summary: "List the account's operations across every resource, newest first.", Security: []string{"apiToken", "sessionCookie"}, PathParameters: []string{}, QueryParameters: []string{"active", "cursor", "kind", "limit", "status"}, BodyMediaType: "", Permission: "read", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
 	"list_payment_methods":                       {ID: "list_payment_methods", Method: "GET", Path: "/v1/account/billing/payment-methods", Tag: "payment", Summary: "The account's saved payment methods.", Security: []string{"apiToken", "sessionCookie"}, PathParameters: []string{}, QueryParameters: []string{"cursor", "limit"}, BodyMediaType: "", Permission: "billing.read", OperatorScope: "", StaffRole: "", IsCredentialRead: true},
 	"list_plans":                                 {ID: "list_plans", Method: "GET", Path: "/v1/plans", Tag: "server", Summary: "List server plans.", Security: []string{"apiToken", "sessionCookie"}, PathParameters: []string{}, QueryParameters: []string{}, BodyMediaType: "", Permission: "read", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
@@ -358,6 +360,7 @@ var Operations = map[string]OperationSpec{
 	"revoke_api_token":                           {ID: "revoke_api_token", Method: "DELETE", Path: "/v1/api-tokens/{id}", Tag: "governance", Summary: "Revoke an API token.", Security: []string{"csrfHeader+sessionCookie"}, PathParameters: []string{"id"}, QueryParameters: []string{}, BodyMediaType: "", Permission: "tokens.manage", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
 	"revoke_invitation":                          {ID: "revoke_invitation", Method: "DELETE", Path: "/v1/members/invitations/{id}", Tag: "governance", Summary: "Revoke a pending invitation.", Security: []string{"csrfHeader+sessionCookie"}, PathParameters: []string{"id"}, QueryParameters: []string{}, BodyMediaType: "", Permission: "members.manage", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
 	"revoke_monitoring_credential":               {ID: "revoke_monitoring_credential", Method: "DELETE", Path: "/admin/v1/monitoring/credentials/{cluster}", Tag: "monitoring", Summary: "End the cluster's scrape credential (admin staff).", Security: []string{"staffCsrfHeader+staffSession"}, PathParameters: []string{"cluster"}, QueryParameters: []string{}, BodyMediaType: "", Permission: "", OperatorScope: "", StaffRole: "admin", IsCredentialRead: false},
+	"revoke_object_storage_bucket_key":           {ID: "revoke_object_storage_bucket_key", Method: "DELETE", Path: "/v1/object-storage/{zone}/bucket-keys/{name}", Tag: "object_storage", Summary: "Revoke an S3 key that opens one bucket; it stops working at once.", Security: []string{"apiToken", "csrfHeader+sessionCookie"}, PathParameters: []string{"name", "zone"}, QueryParameters: []string{}, BodyMediaType: "", Permission: "operate", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
 	"revoke_other_sessions":                      {ID: "revoke_other_sessions", Method: "POST", Path: "/v1/sessions/revoke-others", Tag: "governance", Summary: "End every session of the user except the one making the call.", Security: []string{"apiToken", "csrfHeader+sessionCookie"}, PathParameters: []string{}, QueryParameters: []string{}, BodyMediaType: "", Permission: "self", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
 	"revoke_session":                             {ID: "revoke_session", Method: "DELETE", Path: "/v1/sessions/{id}", Tag: "governance", Summary: "End one of the caller's sessions.", Security: []string{"apiToken", "csrfHeader+sessionCookie"}, PathParameters: []string{"id"}, QueryParameters: []string{}, BodyMediaType: "", Permission: "self", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
 	"revoke_support_consent":                     {ID: "revoke_support_consent", Method: "DELETE", Path: "/v1/account/support-consents/{id}", Tag: "support", Summary: "Revoke an open consent code before staff use it.", Security: []string{"csrfHeader+sessionCookie"}, PathParameters: []string{"id"}, QueryParameters: []string{}, BodyMediaType: "", Permission: "members.manage", OperatorScope: "", StaffRole: "", IsCredentialRead: false},
@@ -1461,6 +1464,21 @@ type CreateNetworkRequest struct {
 	Zone string `json:"zone"`
 	// Zones: Zones of the home zone's region; the home zone is added when missing.
 	Zones []string `json:"zones,omitempty"`
+}
+
+// CreateObjectStorageBucketKeyRequest is an inline object.
+type CreateObjectStorageBucketKeyRequest struct {
+	// Bucket: A bucket the account has in the zone.
+	Bucket string `json:"bucket"`
+	// Name: The key's name in the zone: 1 to 63 lowercase letters, digits and dashes.
+	Name string `json:"name"`
+}
+
+// CreateObjectStorageBucketKeyResponse is an inline object.
+type CreateObjectStorageBucketKeyResponse struct {
+	// BucketKey: An S3 key that opens one bucket.
+	BucketKey   ObjectStorageBucketKey   `json:"bucket_key"`
+	Credentials ObjectStorageCredentials `json:"credentials"`
 }
 
 // CreatePlatformBillingApprovalRequest is an inline object.
@@ -4010,6 +4028,12 @@ type ListMonitoringTargetsResponseItem struct {
 	Targets []string          `json:"targets"`
 }
 
+// ListObjectStorageBucketKeysResponse is an inline object.
+type ListObjectStorageBucketKeysResponse struct {
+	Items      []ObjectStorageBucketKey `json:"items"`
+	NextCursor json.RawMessage          `json:"next_cursor"`
+}
+
 // ListObjectStorageResponse is an inline object.
 type ListObjectStorageResponse struct {
 	Items      []ObjectStorage `json:"items"`
@@ -4724,6 +4748,19 @@ type ObjectStorage struct {
 	UsageMeasuredAt *time.Time `json:"usage_measured_at"`
 	UsedBytes       int64      `json:"used_bytes"`
 	Zone            string     `json:"zone"`
+}
+
+// ObjectStorageBucketKey is the ObjectStorageBucketKey schema: An S3 key that opens one bucket.
+type ObjectStorageBucketKey struct {
+	// AccessKeyID: Null while the key is being made.
+	AccessKeyID *string   `json:"access_key_id"`
+	Bucket      string    `json:"bucket"`
+	CreatedAt   time.Time `json:"created_at"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	// Revoking: A revocation started and the store has not removed the key yet.
+	Revoking bool   `json:"revoking"`
+	Zone     string `json:"zone"`
 }
 
 // ObjectStorageCredentials is the ObjectStorageCredentials schema.
@@ -7964,6 +8001,23 @@ func (client *Client) CreateNodeAgentArtifact(ctx context.Context, parameters Cr
 	query.Set("commit", fmt.Sprint(parameters.Commit))
 	var result NodeAgentArtifact
 	if callError := client.decode(ctx, Operations["create_node_agent_artifact"], pathParameters, query, body, &result); callError != nil {
+		return nil, callError
+	}
+	return &result, nil
+}
+
+// CreateObjectStorageBucketKeyParameters are the path and query parameters of create_object_storage_bucket_key.
+type CreateObjectStorageBucketKeyParameters struct {
+	Zone string
+}
+
+// CreateObjectStorageBucketKey calls POST /v1/object-storage/{zone}/bucket-keys (create_object_storage_bucket_key): Create an S3 key that opens one bucket.
+func (client *Client) CreateObjectStorageBucketKey(ctx context.Context, parameters CreateObjectStorageBucketKeyParameters, body CreateObjectStorageBucketKeyRequest) (*CreateObjectStorageBucketKeyResponse, error) {
+	pathParameters := map[string]string{}
+	query := url.Values{}
+	pathParameters["zone"] = fmt.Sprint(parameters.Zone)
+	var result CreateObjectStorageBucketKeyResponse
+	if callError := client.decode(ctx, Operations["create_object_storage_bucket_key"], pathParameters, query, body, &result); callError != nil {
 		return nil, callError
 	}
 	return &result, nil
@@ -11478,6 +11532,23 @@ func (client *Client) ListObjectStorage(ctx context.Context) (*ListObjectStorage
 	return &result, nil
 }
 
+// ListObjectStorageBucketKeysParameters are the path and query parameters of list_object_storage_bucket_keys.
+type ListObjectStorageBucketKeysParameters struct {
+	Zone string
+}
+
+// ListObjectStorageBucketKeys calls GET /v1/object-storage/{zone}/bucket-keys (list_object_storage_bucket_keys): List the S3 keys that open one bucket each.
+func (client *Client) ListObjectStorageBucketKeys(ctx context.Context, parameters ListObjectStorageBucketKeysParameters) (*ListObjectStorageBucketKeysResponse, error) {
+	pathParameters := map[string]string{}
+	query := url.Values{}
+	pathParameters["zone"] = fmt.Sprint(parameters.Zone)
+	var result ListObjectStorageBucketKeysResponse
+	if callError := client.decode(ctx, Operations["list_object_storage_bucket_keys"], pathParameters, query, nil, &result); callError != nil {
+		return nil, callError
+	}
+	return &result, nil
+}
+
 // ListOperationsParameters are the path and query parameters of list_operations.
 type ListOperationsParameters struct {
 	Active *bool
@@ -12766,6 +12837,22 @@ func (client *Client) RevokeMonitoringCredential(ctx context.Context, parameters
 	query := url.Values{}
 	pathParameters["cluster"] = fmt.Sprint(parameters.Cluster)
 	_, callError := client.send(ctx, Operations["revoke_monitoring_credential"], pathParameters, query, nil)
+	return callError
+}
+
+// RevokeObjectStorageBucketKeyParameters are the path and query parameters of revoke_object_storage_bucket_key.
+type RevokeObjectStorageBucketKeyParameters struct {
+	Name string
+	Zone string
+}
+
+// RevokeObjectStorageBucketKey calls DELETE /v1/object-storage/{zone}/bucket-keys/{name} (revoke_object_storage_bucket_key): Revoke an S3 key that opens one bucket; it stops working at once.
+func (client *Client) RevokeObjectStorageBucketKey(ctx context.Context, parameters RevokeObjectStorageBucketKeyParameters) error {
+	pathParameters := map[string]string{}
+	query := url.Values{}
+	pathParameters["name"] = fmt.Sprint(parameters.Name)
+	pathParameters["zone"] = fmt.Sprint(parameters.Zone)
+	_, callError := client.send(ctx, Operations["revoke_object_storage_bucket_key"], pathParameters, query, nil)
 	return callError
 }
 

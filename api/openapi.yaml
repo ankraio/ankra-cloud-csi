@@ -7311,6 +7311,105 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
         default: { $ref: '#/components/responses/Error' }
+  /v1/object-storage/{zone}/bucket-keys:
+    parameters:
+      - $ref: '#/components/parameters/ZonePath'
+    get:
+      operationId: list_object_storage_bucket_keys
+      tags: [object_storage]
+      summary: List the S3 keys that open one bucket each
+      x-ankra-permission: read
+      security: [{ apiToken: [] }, { sessionCookie: [] }]
+      responses:
+        '200':
+          description: The zone's bucket keys by name, without their secrets. The list is never paged and `next_cursor` is always null.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ObjectStorageBucketKey' } }
+                  next_cursor: { type: 'null' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        default: { $ref: '#/components/responses/Error' }
+    post:
+      operationId: create_object_storage_bucket_key
+      tags: [object_storage]
+      summary: Create an S3 key that opens one bucket
+      description: |
+        The key reads, writes, lists and deletes objects in `bucket`. The store itself refuses it everything else: other
+        buckets, listing or creating buckets, and the bucket's own settings. The account's own key is unchanged and reads
+        what the new key writes. Creating a key of the same `name` for the same `bucket` again answers the same key, so a
+        retry is safe. 404 for a bucket the account does not have in the zone; 409 when the name is a key to another
+        bucket or is being revoked, when the account has 500 bucket keys in the zone, or when the zone serves object
+        storage from its single-node server (backend `ankra-s3-single`), which has no such keys.
+      x-ankra-permission: operate
+      security:
+        - apiToken: []
+        - sessionCookie: []
+          csrfHeader: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [bucket, name]
+              properties:
+                bucket: { type: string, description: A bucket the account has in the zone. }
+                name: { type: string, description: 'The key''s name in the zone: 1 to 63 lowercase letters, digits and dashes.' }
+      responses:
+        '201':
+          description: The bucket key and its S3 key pair.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [bucket_key, credentials]
+                properties:
+                  bucket_key: { $ref: '#/components/schemas/ObjectStorageBucketKey' }
+                  credentials: { $ref: '#/components/schemas/ObjectStorageCredentials' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        default: { $ref: '#/components/responses/Error' }
+  /v1/object-storage/{zone}/bucket-keys/{name}:
+    parameters:
+      - $ref: '#/components/parameters/ZonePath'
+      - name: name
+        in: path
+        required: true
+        description: The bucket key's name.
+        schema: { type: string }
+    delete:
+      operationId: revoke_object_storage_bucket_key
+      tags: [object_storage]
+      summary: Revoke an S3 key that opens one bucket; it stops working at once
+      description: >-
+        The objects the key wrote stay. 404 for a key that is gone, which is what revoking it twice answers. A 503 leaves the
+        key listed with `revoking` true: revoke it again to finish.
+      x-ankra-permission: operate
+      security:
+        - apiToken: []
+        - sessionCookie: []
+          csrfHeader: []
+      responses:
+        '204': { description: Revoked. }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+        default: { $ref: '#/components/responses/Error' }
   /v1/object-storage/{zone}/migrate:
     parameters:
       - $ref: '#/components/parameters/ZonePath'
@@ -17110,6 +17209,18 @@ components:
           properties:
             chain_pem: { type: string }
             private_key_pem: { type: string }
+    ObjectStorageBucketKey:
+      type: object
+      description: An S3 key that opens one bucket. Its secret is only in the answer that creates it.
+      required: [id, zone, bucket, name, access_key_id, revoking, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        zone: { type: string }
+        bucket: { type: string }
+        name: { type: string }
+        access_key_id: { type: [string, 'null'], description: Null while the key is being made. }
+        revoking: { type: boolean, description: A revocation started and the store has not removed the key yet. Revoke it again to finish. }
+        created_at: { type: string, format: date-time }
     ObjectStorageCredentials:
       type: object
       required: [access_key_id, secret_access_key]

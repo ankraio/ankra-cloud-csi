@@ -240,7 +240,7 @@ and the COSI API is still alpha.
    chart, so the CSI driver's Secret serves both:
 
    ```bash
-   helm install ankra-cloud-cosi oci://share.ankra.cloud/charts/ankra-cloud-cosi --version 0.2.0 -n kube-system \
+   helm install ankra-cloud-cosi oci://share.ankra.cloud/charts/ankra-cloud-cosi --version 0.3.0 -n kube-system \
      --set api.existingSecret=ankra-cloud-csi-api --set bucketClass.zone=<zone>
    ```
 
@@ -252,8 +252,7 @@ and the COSI API is still alpha.
 ### Classes and claims
 
 The chart creates the `ankra-objects` BucketClass when `bucketClass.zone` is set, and the `ankra-objects-key`
-BucketAccessClass only with `bucketAccessClass.enabled=true`: read [Who gets the key](#who-gets-the-key) first.
-Written by hand they are:
+BucketAccessClass unless `bucketAccessClass.enabled=false`. Written by hand they are:
 
 ```yaml
 apiVersion: objectstorage.k8s.io/v1alpha1
@@ -302,22 +301,23 @@ The sidecar writes the Secret `uploads-s3` with one key, `BucketInfo`, a JSON do
 path-style addressing. When the zone's endpoint has a certificate from a private CA (`certificate_authority` of
 `GET /v1/object-storage`), the workload must trust that CA itself: COSI's credential format has no field for it.
 
-### Who gets the key
+### What a key opens
 
-Every BucketAccess of a `cosi.ankra.cloud` BucketAccessClass gets the account's one S3 key in the zone (see
-[Limitations](#limitations)), and that key reads and writes every bucket of the account there: other claims' buckets,
-backup buckets, buckets created outside Kubernetes. So whoever may create a BucketAccess, in any namespace, holds the
-whole zone's object storage. That is why the chart creates no BucketAccessClass unless `bucketAccessClass.enabled` is
-set. Before you create one:
+Every BucketAccess of a `cosi.ankra.cloud` BucketAccessClass gets an S3 key of its own. The object store itself holds it
+to the access's bucket: it reads, writes, lists and deletes objects there, and is refused every other bucket, listing or
+creating buckets, and the bucket's own settings. Deleting the BucketAccess revokes the key at once; the objects stay.
+The account's own key, which opens every bucket, stays with the driver.
 
-- Grant `create` on `bucketaccesses` (API group `objectstorage.k8s.io`) only to the people and service accounts that
-  may hold the key. Kubernetes' built-in `admin` and `edit` roles do not include the COSI resources, so a namespace
-  admin cannot create one unless a role you wrote, or a wildcard role, grants it. Check with
-  `kubectl auth can-i create bucketaccesses.objectstorage.k8s.io --as=<user> -n <namespace>`.
 - The credentials Secret is written into the BucketAccess's namespace, so everyone who can read Secrets there can read
-  the key too.
-- Use a separate Ankra Cloud account, with its own API token and its own driver release, for workloads that must not
-  see each other's objects, and keep backups in a zone or account no BucketAccessClass hands out.
+  that bucket's key.
+- Creating a BucketAccess needs `create` on `bucketaccesses` (API group `objectstorage.k8s.io`), which Kubernetes'
+  built-in `admin` and `edit` roles do not include. It names a BucketClaim in its own namespace, but COSI v0.2.2 lets a
+  BucketClaim in any namespace take over an existing Bucket by name (`existingBucketName`). Bucket names hold a random
+  UID, so allow `get` and `list` on the cluster-scoped `buckets` only to those who may open every bucket COSI made, and
+  `create` on them only to cluster admins.
+- **Secrets granted before chart 0.3.0** hold the account's own key in the zone, and deleting their BucketAccess does
+  not revoke it. Create each of those BucketAccesses again, then rotate the account's key with
+  `rotate_object_storage_keys` (`POST /v1/object-storage/{zone}/rotate-keys`). Keys to one bucket survive the rotation.
 
 The driver's own RBAC can create, read, update and delete Secrets by name in every namespace (the sidecar writes the
 credentials Secret wherever the BucketAccess is) but cannot list or watch them.
@@ -329,21 +329,17 @@ credentials Secret wherever the BucketAccess is) but cannot list or watch them.
 | `DriverGetInfo` | The driver name `cosi.ankra.cloud`. |
 | `DriverCreateBucket` | `enable_object_storage` (`POST /v1/object-storage`, idempotent) in the class's `zone`, then S3 `CreateBucket` with the zone's key. The bucket name is the account's `bucket_prefix` (zones on the single-node S3 server require it), then `bucketNamePrefix`, then the COSI bucket name: lowercased, any other run of characters outside a-z, 0-9 and single dots turned into `-`, and over 63 characters shortened to its start plus a hash, so retries derive the same name. `BucketAlreadyOwnedByYou` (or `BucketAlreadyExists` for a bucket the key can open) is success; a name another account holds is `FAILED_PRECONDITION`. The bucket id is `<zone>/<bucket name>`. |
 | `DriverDeleteBucket` | S3 `DeleteBucket`. A missing bucket, or a zone without object storage, is success; a bucket that still holds objects is `FAILED_PRECONDITION` and is never emptied by the driver. The sidecar retries until someone empties it. |
-| `DriverGrantBucketAccess` | `get_object_storage_credentials` (the API audits every read), then S3 `HeadBucket`. Returns the zone's key as `s3` credentials. Only `authenticationType: Key`; `IAM` is `UNIMPLEMENTED`. |
-| `DriverRevokeBucketAccess` | Nothing: success without a call. |
+| `DriverGrantBucketAccess` | `create_object_storage_bucket_key` (`POST /v1/object-storage/{zone}/bucket-keys`) with the access's name (`ba-<uid>`), so a retry gets the same key. Returns it as `s3` credentials. Only `authenticationType: Key`; `IAM` is `UNIMPLEMENTED`. A zone on the single-node S3 server is `FAILED_PRECONDITION`. |
+| `DriverRevokeBucketAccess` | `revoke_object_storage_bucket_key` (`DELETE /v1/object-storage/{zone}/bucket-keys/{name}`). A key that is gone is success. |
 
 API errors map to gRPC codes as for the CSI driver, plus 402 (no payment method) as `FAILED_PRECONDITION`.
 
 ### Limitations
 
-- **One key per zone.** The Ankra Cloud API has one S3 key per account and zone, no per-bucket keys and no bucket
-  policies, so every BucketAccess in a zone receives the same key, and that key opens every bucket of the account in
-  the zone, including buckets created outside Kubernetes. There is no isolation between claims; use separate Ankra
-  Cloud accounts (API tokens) for workloads that must not see each other's objects.
-- **Revoking does nothing.** Deleting a BucketAccess deletes its Secret, but the key keeps working, because rotating
-  it would break every other access in the zone. Rotate it deliberately with `rotate_object_storage_keys`
-  (`POST /v1/object-storage/{zone}/rotate-keys`); existing Secrets then hold a dead key until their BucketAccesses are
-  recreated.
+- **No keys on single-node zones.** Only replicated object storage (backend `rgw`) can hold a key to one bucket. In a
+  zone on the single-node S3 server (backend `ankra-s3-single`) buckets are created and deleted, and a BucketAccess is
+  refused.
+- **500 keys per zone.** An account has at most 500 bucket keys in a zone.
 - **No bucket quotas.** Buckets share the account's quota in the zone (`quota_bytes`); there is no per-bucket size
   limit.
 - **Deletion needs an empty bucket.** With `deletionPolicy: Delete`, a bucket is deleted only once it is empty. Use

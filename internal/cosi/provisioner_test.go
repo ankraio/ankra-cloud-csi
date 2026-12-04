@@ -234,26 +234,48 @@ func grantRequest(bucketID string, authenticationType cosiapi.AuthenticationType
 	return &cosiapi.DriverGrantBucketAccessRequest{BucketId: bucketID, Name: "ba-6a1f0e2c", AuthenticationType: authenticationType}
 }
 
-func TestGrantBucketAccessReturnsTheZoneKeyInTheS3Format(t *testing.T) {
+func TestGrantBucketAccessReturnsAKeyToItsBucketInTheS3Format(t *testing.T) {
 	api := newFakeAPI()
 	buckets := newFakeBuckets()
 	cosiDriver := newTestDriver(t, api, buckets)
 	created, _ := cosiDriver.DriverCreateBucket(context.Background(), createBucketRequest(map[string]string{ParameterZone: testZone}))
+	// The sidecar repeats a grant until it has stored the credentials: every attempt answers the same key.
+	for attempt := range 2 {
+		response, grantError := cosiDriver.DriverGrantBucketAccess(context.Background(), grantRequest(created.GetBucketId(), cosiapi.AuthenticationType_Key))
+		if grantError != nil {
+			t.Fatalf("DriverGrantBucketAccess, attempt %d: %v", attempt, grantError)
+		}
+		if response.GetAccountId() != "ba-6a1f0e2c" {
+			t.Fatalf("account id %q", response.GetAccountId())
+		}
+		credentials := response.GetCredentials()
+		if len(credentials) != 1 || credentials["s3"] == nil {
+			t.Fatalf("credentials %v", credentials)
+		}
+		secrets, expected := credentials["s3"].GetSecrets(), bucketKey("ba-6a1f0e2c")
+		if secrets["accessKeyID"] != expected.AccessKeyID || secrets["accessSecretKey"] != expected.SecretAccessKey ||
+			secrets["endpoint"] != testEndpoint || secrets["region"] != "us-east-1" {
+			t.Fatalf("secrets %v", secrets)
+		}
+	}
+	_, bucketName, _ := ParseBucketID(created.GetBucketId())
+	if len(api.bucketKeys) != 1 || api.bucketKeys[testZone+"/ba-6a1f0e2c"] != bucketName {
+		t.Fatalf("bucket keys %v", api.bucketKeys)
+	}
+	if api.calls["GetObjectStorageKey"] != 0 {
+		t.Fatal("a grant read the account's key")
+	}
+}
+
+func TestGrantBucketAccessRefusesAZoneWithoutBucketKeys(t *testing.T) {
+	api := newFakeAPI()
+	api.bucketPrefixes[testZone] = "a1b2c3-"
+	cosiDriver := newTestDriver(t, api, newFakeBuckets())
+	created, _ := cosiDriver.DriverCreateBucket(context.Background(), createBucketRequest(map[string]string{ParameterZone: testZone}))
 	response, grantError := cosiDriver.DriverGrantBucketAccess(context.Background(), grantRequest(created.GetBucketId(), cosiapi.AuthenticationType_Key))
-	if grantError != nil {
-		t.Fatalf("DriverGrantBucketAccess: %v", grantError)
-	}
-	if response.GetAccountId() != "ba-6a1f0e2c" {
-		t.Fatalf("account id %q", response.GetAccountId())
-	}
-	credentials := response.GetCredentials()
-	if len(credentials) != 1 || credentials["s3"] == nil {
-		t.Fatalf("credentials %v", credentials)
-	}
-	secrets := credentials["s3"].GetSecrets()
-	if secrets["accessKeyID"] != testAccessKeyID || secrets["accessSecretKey"] != testSecretAccessKey ||
-		secrets["endpoint"] != testEndpoint || secrets["region"] != "us-east-1" {
-		t.Fatalf("secrets %v", secrets)
+	expectCode(t, grantError, codes.FailedPrecondition)
+	if response != nil || api.calls["GetObjectStorageKey"] != 0 {
+		t.Fatalf("the refused grant answered %v", response)
 	}
 }
 
@@ -265,8 +287,8 @@ func TestGrantBucketAccessRefusesIAM(t *testing.T) {
 	_, unknownError := cosiDriver.DriverGrantBucketAccess(context.Background(),
 		grantRequest(testZone+"/objects", cosiapi.AuthenticationType_UnknownAuthenticationType))
 	expectCode(t, unknownError, codes.InvalidArgument)
-	if api.calls["GetObjectStorageKey"] != 0 {
-		t.Fatalf("a refused grant read the key")
+	if len(api.calls) != 0 {
+		t.Fatalf("a refused grant called the API: %v", api.calls)
 	}
 }
 
@@ -278,6 +300,7 @@ func TestGrantBucketAccessNeedsAnExistingBucket(t *testing.T) {
 	if _, _, enableError := api.EnableObjectStorage(context.Background(), testZone); enableError != nil {
 		t.Fatal(enableError)
 	}
+	api.noBucket["objects"] = true
 	_, missingError := cosiDriver.DriverGrantBucketAccess(context.Background(), grantRequest(testZone+"/objects", cosiapi.AuthenticationType_Key))
 	expectCode(t, missingError, codes.NotFound)
 }
@@ -292,21 +315,37 @@ func TestGrantBucketAccessValidatesItsRequest(t *testing.T) {
 	expectCode(t, unnamedError, codes.InvalidArgument)
 }
 
-func TestRevokeBucketAccessChangesNothing(t *testing.T) {
+func TestRevokeBucketAccessRevokesItsKeyAlone(t *testing.T) {
 	api := newFakeAPI()
 	buckets := newFakeBuckets()
 	cosiDriver := newTestDriver(t, api, buckets)
-	if _, revokeError := cosiDriver.DriverRevokeBucketAccess(context.Background(),
-		&cosiapi.DriverRevokeBucketAccessRequest{BucketId: testZone + "/objects", AccountId: "ba-6a1f0e2c"}); revokeError != nil {
-		t.Fatalf("DriverRevokeBucketAccess: %v", revokeError)
+	api.bucketKeys[testZone+"/ba-6a1f0e2c"] = "objects"
+	api.bucketKeys[testZone+"/ba-other"] = "objects"
+	revoke := &cosiapi.DriverRevokeBucketAccessRequest{BucketId: testZone + "/objects", AccountId: "ba-6a1f0e2c"}
+	// The second time is a retry, and what an access granted before driver 0.2.0 gets: there is no such key.
+	for attempt := range 2 {
+		if _, revokeError := cosiDriver.DriverRevokeBucketAccess(context.Background(), revoke); revokeError != nil {
+			t.Fatalf("DriverRevokeBucketAccess, attempt %d: %v", attempt, revokeError)
+		}
 	}
-	if len(api.calls) != 0 || len(buckets.connections) != 0 {
-		t.Fatalf("revoke called the API %v or S3 %v", api.calls, buckets.connections)
+	if len(api.bucketKeys) != 1 || api.bucketKeys[testZone+"/ba-other"] != "objects" || len(buckets.connections) != 0 {
+		t.Fatalf("keys left %v, S3 connections %v", api.bucketKeys, buckets.connections)
 	}
+	api.failures["RevokeObjectStorageBucketKey"] = http.StatusServiceUnavailable
+	_, unavailableError := cosiDriver.DriverRevokeBucketAccess(context.Background(), revoke)
+	expectCode(t, unavailableError, codes.Unavailable)
+}
+
+func TestRevokeBucketAccessValidatesItsRequest(t *testing.T) {
+	api := newFakeAPI()
+	cosiDriver := newTestDriver(t, api, newFakeBuckets())
 	_, missingAccountError := cosiDriver.DriverRevokeBucketAccess(context.Background(),
 		&cosiapi.DriverRevokeBucketAccessRequest{BucketId: testZone + "/objects"})
 	expectCode(t, missingAccountError, codes.InvalidArgument)
 	_, badIDError := cosiDriver.DriverRevokeBucketAccess(context.Background(),
 		&cosiapi.DriverRevokeBucketAccessRequest{BucketId: "objects", AccountId: "ba-6a1f0e2c"})
 	expectCode(t, badIDError, codes.InvalidArgument)
+	if len(api.calls) != 0 {
+		t.Fatalf("a refused revoke called the API: %v", api.calls)
+	}
 }

@@ -131,7 +131,7 @@ func (driver *Driver) DriverDeleteBucket(ctx context.Context, request *cosiapi.D
 	}
 	defer release()
 
-	_, _, buckets, connectError := driver.connect(ctx, zone)
+	buckets, connectError := driver.connect(ctx, zone)
 	if connectError != nil {
 		if cloud.IsNotFound(connectError) {
 			return &cosiapi.DriverDeleteBucketResponse{}, nil
@@ -151,9 +151,10 @@ func (driver *Driver) DriverDeleteBucket(ctx context.Context, request *cosiapi.D
 	return nil, s3Status(deleteError, "delete bucket %s in zone %s", bucketName, zone)
 }
 
-// DriverGrantBucketAccess answers the zone's account key as the S3 credentials of the access. Only the Key
-// authentication type is supported. The Ankra Cloud API has one key per account and zone and no per-bucket keys, so
-// every access granted in a zone gets the same key, and that key opens every bucket of the account in the zone.
+// DriverGrantBucketAccess makes an S3 key that opens the access's bucket and nothing else, and answers it as the S3
+// credentials of the access. The key is named after the access, so a retry answers the key the first attempt made. Only
+// the Key authentication type is supported. A zone whose object storage cannot hold a key to one bucket is refused with
+// FAILED_PRECONDITION; the account's own key is never handed out.
 func (driver *Driver) DriverGrantBucketAccess(ctx context.Context, request *cosiapi.DriverGrantBucketAccessRequest) (*cosiapi.DriverGrantBucketAccessResponse, error) {
 	switch request.GetAuthenticationType() {
 	case cosiapi.AuthenticationType_Key:
@@ -172,12 +173,13 @@ func (driver *Driver) DriverGrantBucketAccess(ctx context.Context, request *cosi
 	if parseError != nil {
 		return nil, status.Error(codes.InvalidArgument, parseError.Error())
 	}
-	storage, key, buckets, connectError := driver.connect(ctx, zone)
-	if connectError != nil {
-		return nil, apiStatus(connectError, "read the object storage of zone %s", zone)
+	storage, getError := driver.options.API.GetObjectStorage(ctx, zone)
+	if getError != nil {
+		return nil, apiStatus(getError, "read the object storage of zone %s", zone)
 	}
-	if headError := buckets.HeadBucket(ctx, bucketName); headError != nil {
-		return nil, s3Status(headError, "read bucket %s in zone %s", bucketName, zone)
+	key, createError := driver.options.API.CreateObjectStorageBucketKey(ctx, zone, bucketName, accountName)
+	if createError != nil {
+		return nil, apiStatus(createError, "create a key to bucket %s in zone %s", bucketName, zone)
 	}
 	return &cosiapi.DriverGrantBucketAccessResponse{
 		AccountId: accountName,
@@ -192,34 +194,38 @@ func (driver *Driver) DriverGrantBucketAccess(ctx context.Context, request *cosi
 	}, nil
 }
 
-// DriverRevokeBucketAccess succeeds without changing anything. The key a grant hands out is the account's one key in
-// the zone, shared by every other access and by whatever else uses it; rotating it would break all of them. Rotate it
-// deliberately with the Ankra Cloud API (rotate_object_storage_keys) when it must stop working.
-func (driver *Driver) DriverRevokeBucketAccess(_ context.Context, request *cosiapi.DriverRevokeBucketAccessRequest) (*cosiapi.DriverRevokeBucketAccessResponse, error) {
-	if _, _, parseError := ParseBucketID(request.GetBucketId()); parseError != nil {
+// DriverRevokeBucketAccess makes the access's key stop working. A key that is gone is success: a retry finds it revoked
+// already, and an access granted before version 0.2.0 of the driver never had a key of its own.
+func (driver *Driver) DriverRevokeBucketAccess(ctx context.Context, request *cosiapi.DriverRevokeBucketAccessRequest) (*cosiapi.DriverRevokeBucketAccessResponse, error) {
+	zone, bucketName, parseError := ParseBucketID(request.GetBucketId())
+	if parseError != nil {
 		return nil, status.Error(codes.InvalidArgument, parseError.Error())
 	}
-	if request.GetAccountId() == "" {
+	accountName := request.GetAccountId()
+	if accountName == "" {
 		return nil, status.Error(codes.InvalidArgument, "the account id is required")
+	}
+	revokeError := driver.options.API.RevokeObjectStorageBucketKey(ctx, zone, accountName)
+	if revokeError != nil && !cloud.IsNotFound(revokeError) {
+		return nil, apiStatus(revokeError, "revoke the key %s to bucket %s in zone %s", accountName, bucketName, zone)
 	}
 	return &cosiapi.DriverRevokeBucketAccessResponse{}, nil
 }
 
 // connect reads the zone's object storage and key and connects to its S3 endpoint. A zone where the account never
 // enabled object storage answers the API's 404.
-func (driver *Driver) connect(ctx context.Context, zone string) (cloud.ObjectStorage, cloud.ObjectStorageKey, Buckets, error) {
+func (driver *Driver) connect(ctx context.Context, zone string) (Buckets, error) {
 	storage, getError := driver.options.API.GetObjectStorage(ctx, zone)
 	if getError != nil {
-		return cloud.ObjectStorage{}, cloud.ObjectStorageKey{}, nil, getError
+		return nil, getError
 	}
 	key, keyError := driver.options.API.GetObjectStorageKey(ctx, zone)
 	if keyError != nil {
-		return cloud.ObjectStorage{}, cloud.ObjectStorageKey{}, nil, keyError
+		return nil, keyError
 	}
 	buckets, connectError := driver.options.Buckets(storage, key)
 	if connectError != nil {
-		return cloud.ObjectStorage{}, cloud.ObjectStorageKey{}, nil,
-			status.Errorf(codes.Internal, "connect to the S3 endpoint of zone %s: %v", zone, connectError)
+		return nil, status.Errorf(codes.Internal, "connect to the S3 endpoint of zone %s: %v", zone, connectError)
 	}
-	return storage, key, buckets, nil
+	return buckets, nil
 }

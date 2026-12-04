@@ -2,8 +2,8 @@ apiVersion: v2
 name: ankra-cloud-cosi
 description: COSI driver cosi.ankra.cloud for Ankra Cloud object storage (S3 buckets from BucketClaims, keys from BucketAccesses).
 type: application
-version: 0.2.0
-appVersion: "v0.1.0"
+version: 0.3.0
+appVersion: "v0.2.0"
 kubeVersion: ">=1.27.0-0"
 icon: https://ankra.io/images/apple-touch-icon.png
 home: https://github.com/ankraio/ankra-cloud-csi
@@ -40,18 +40,16 @@ annotations:
       url: https://github.com/kubernetes-sigs/container-object-storage-interface
   artifacthub.io/images: |
     - name: ankra-cloud-cosi
-      image: share.ankra.cloud/library/ankra-cloud-cosi:v0.1.0
+      image: share.ankra.cloud/library/ankra-cloud-cosi:v0.2.0
       platforms:
         - linux/amd64
         - linux/arm64
     - name: objectstorage-sidecar
-      image: registry.k8s.io/sig-storage/objectstorage-sidecar:v0.2.2
+      image: registry.k8s.io/sig-storage/objectstorage-sidecar:v0.2.2@sha256:c7166a73a303c43c8c1dca3e81aacf2fa85e98b46bcab0b64249cde19fa67979
   artifacthub.io/changes: |
     - kind: security
-      description: "The ankra-objects-key BucketAccessClass is off by default (bucketAccessClass.enabled false). Every BucketAccess of it gets the account's one S3 key in the zone, which opens every bucket of the account there, so anyone allowed to create a BucketAccess got all of them. Upgrading removes the class unless it is turned on again."
-    - kind: security
-      description: "The driver's Secret rule drops list, watch and patch: the sidecar only gets, creates, updates and deletes the Secret a BucketAccess names."
+      description: "Every BucketAccess gets an S3 key of its own that opens its bucket and nothing else, and deleting the BucketAccess revokes it. Before, every access got the account's one key in the zone, which opens every bucket there. Secrets granted before keep that key until their BucketAccess is created again and the account's key is rotated."
     - kind: changed
-      description: "NOTES and README warn about the shared key and say how to restrict who may create BucketAccesses."
-    - kind: added
-      description: "values.schema.json types every value the chart reads; unknown keys are still accepted."
+      description: "The ankra-objects-key BucketAccessClass is created by default again (bucketAccessClass.enabled true). A zone on the single-node S3 server has no keys to one bucket: a BucketAccess there is refused."
+    - kind: fixed
+      description: "The artifacthub.io/images annotation lists the pinned objectstorage sidecar the chart installs."

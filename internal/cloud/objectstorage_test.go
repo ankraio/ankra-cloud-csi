@@ -57,3 +57,24 @@ func TestGetObjectStorageKeyReadsTheZoneCredentials(t *testing.T) {
 		t.Fatalf("calls %+v", *calls)
 	}
 }
+
+func TestObjectStorageBucketKeysAreCreatedForABucketAndRevokedByName(t *testing.T) {
+	client, calls := newAPIServer(t, map[string]string{
+		"POST /v1/object-storage/fsn1/bucket-keys": `{"bucket_key":{"id":"bk-1","zone":"fsn1","bucket":"uploads","name":"ba-1",
+"access_key_id":"AKIDEXAMPLE","revoking":false,"created_at":"2026-12-04T12:00:00Z"},"credentials":` + objectStorageKeyJSON + `}`,
+		"DELETE /v1/object-storage/fsn1/bucket-keys/ba-1": ``,
+	})
+	key, createError := client.CreateObjectStorageBucketKey(context.Background(), "fsn1", "uploads", "ba-1")
+	if createError != nil || key.AccessKeyID != "AKIDEXAMPLE" || key.SecretAccessKey != "secret-example" {
+		t.Fatalf("CreateObjectStorageBucketKey: %+v %v", key, createError)
+	}
+	if body := (*calls)[0].body; body["bucket"] != "uploads" || body["name"] != "ba-1" {
+		t.Fatalf("body %v", body)
+	}
+	if revokeError := client.RevokeObjectStorageBucketKey(context.Background(), "fsn1", "ba-1"); revokeError != nil {
+		t.Fatalf("RevokeObjectStorageBucketKey: %v", revokeError)
+	}
+	if revokeError := client.RevokeObjectStorageBucketKey(context.Background(), "fsn1", "ba-2"); !IsNotFound(revokeError) {
+		t.Fatalf("revoking a key that is gone answered %v, want 404", revokeError)
+	}
+}
