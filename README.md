@@ -308,6 +308,10 @@ to the access's bucket: it reads, writes, lists and deletes objects there, and i
 creating buckets, and the bucket's own settings. Deleting the BucketAccess revokes the key at once; the objects stay.
 The account's own key, which opens every bucket, stays with the driver.
 
+- The key cannot set an ACL, and an upload that makes its object public with a canned ACL or a grant header is refused.
+  The store does not check those on a copy, on starting a multipart upload, or on a browser (POST) upload, so whoever
+  holds the key can still make objects of its bucket readable by anyone, and they stay so after the key is revoked.
+
 - The credentials Secret is written into the BucketAccess's namespace, so everyone who can read Secrets there can read
   that bucket's key.
 - Creating a BucketAccess needs `create` on `bucketaccesses` (API group `objectstorage.k8s.io`), which Kubernetes'
