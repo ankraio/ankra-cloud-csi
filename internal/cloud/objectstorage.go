@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/ankraio/ankra-cloud-csi/internal/ankraapi"
 )
@@ -42,6 +43,16 @@ type ObjectStorageKey struct {
 	SecretAccessKey string
 }
 
+// ObjectStorageBucketKey is an S3 key that opens one bucket, as the API lists it: by name, without its secret.
+type ObjectStorageBucketKey struct {
+	Zone   string
+	Bucket string
+	Name   string
+	// IsRevoking says a revocation started and the store has not removed the key yet; revoking it again finishes it.
+	IsRevoking bool
+	CreatedAt  time.Time
+}
+
 // EnableObjectStorage enables object storage in the zone (idempotent: an enabled zone answers its current key) and
 // returns it with the account's key (enable_object_storage).
 func (client *Client) EnableObjectStorage(ctx context.Context, zone string) (ObjectStorage, ObjectStorageKey, error) {
@@ -52,16 +63,29 @@ func (client *Client) EnableObjectStorage(ctx context.Context, zone string) (Obj
 	return objectStorageFromAPI(enabled.ObjectStorage), objectStorageKeyFromAPI(enabled.Credentials), nil
 }
 
+// ListObjectStorage reads the account's object storage in every zone where it is enabled (list_object_storage).
+func (client *Client) ListObjectStorage(ctx context.Context) ([]ObjectStorage, error) {
+	listed, listError := client.generated.ListObjectStorage(ctx)
+	if listError != nil {
+		return nil, listError
+	}
+	storages := make([]ObjectStorage, 0, len(listed.Items))
+	for _, storage := range listed.Items {
+		storages = append(storages, objectStorageFromAPI(storage))
+	}
+	return storages, nil
+}
+
 // GetObjectStorage reads the account's object storage in the zone (list_object_storage). A zone where the account has
 // not enabled object storage answers a 404 API error.
 func (client *Client) GetObjectStorage(ctx context.Context, zone string) (ObjectStorage, error) {
-	listed, listError := client.generated.ListObjectStorage(ctx)
+	storages, listError := client.ListObjectStorage(ctx)
 	if listError != nil {
 		return ObjectStorage{}, listError
 	}
-	for _, storage := range listed.Items {
+	for _, storage := range storages {
 		if storage.Zone == zone {
-			return objectStorageFromAPI(storage), nil
+			return storage, nil
 		}
 	}
 	return ObjectStorage{}, NewError(http.StatusNotFound, fmt.Sprintf("object storage is not enabled in zone %s", zone))
@@ -95,6 +119,22 @@ func (client *Client) CreateObjectStorageBucketKey(ctx context.Context, zone str
 func (client *Client) RevokeObjectStorageBucketKey(ctx context.Context, zone string, name string) error {
 	return client.generated.RevokeObjectStorageBucketKey(ctx,
 		ankraapi.RevokeObjectStorageBucketKeyParameters{Zone: zone, Name: name})
+}
+
+// ListObjectStorageBucketKeys lists the account's bucket keys in the zone, without their secrets
+// (list_object_storage_bucket_keys). The API never pages this list. A zone where the account has not enabled object
+// storage is a 404 API error.
+func (client *Client) ListObjectStorageBucketKeys(ctx context.Context, zone string) ([]ObjectStorageBucketKey, error) {
+	listed, listError := client.generated.ListObjectStorageBucketKeys(ctx, ankraapi.ListObjectStorageBucketKeysParameters{Zone: zone})
+	if listError != nil {
+		return nil, listError
+	}
+	keys := make([]ObjectStorageBucketKey, 0, len(listed.Items))
+	for _, key := range listed.Items {
+		keys = append(keys, ObjectStorageBucketKey{Zone: key.Zone, Bucket: key.Bucket, Name: key.Name,
+			IsRevoking: key.Revoking, CreatedAt: key.CreatedAt})
+	}
+	return keys, nil
 }
 
 func objectStorageFromAPI(storage ankraapi.ObjectStorage) ObjectStorage {

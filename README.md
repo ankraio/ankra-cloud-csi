@@ -326,6 +326,27 @@ The account's own key, which opens every bucket, stays with the driver.
 The driver's own RBAC can create, read, update and delete Secrets by name in every namespace (the sidecar writes the
 credentials Secret wherever the BucketAccess is) but cannot list or watch them.
 
+### Keys whose BucketAccess is gone
+
+The COSI v0.2.2 sidecar asks the driver for a key before it puts its finalizer on the BucketAccess, and records the
+key's name (the account id) after that. A BucketAccess deleted while its key is being made, or between a grant that
+failed after the key was made and its retry, is gone at once, and the sidecar never asks to revoke the key. One deleted
+after the finalizer but before the account id was recorded is revoked with no account id. Either way the key would keep
+working and count against the zone's 500.
+
+So the driver names each key after its BucketAccess's UID and this installation, `ba-<uid>-<tag>` (the tag is 12 hex
+digits of a hash of the UID of the driver's service account), and every 10 minutes (`-reap-interval`) revokes:
+
+- every key whose BucketAccess is being deleted (the UID in its name is of a BucketAccess in this cluster);
+- every key of this installation whose BucketAccess is gone, once it is 10 minutes old.
+
+Keys of another cluster on the same account, and keys named `ba-<uid>` alone (driver 0.2.0 named them so), are left
+alone when their BucketAccess is not in the cluster: nothing says whose they are. A revoke with no account id revokes
+the keys to its bucket that no BucketAccess needs at once. While a grant of a key runs, a revoke of the same key is
+`ABORTED` and retried after it, and a grant that arrives after its key was revoked is refused, so neither order leaves a
+key behind. The driver lists BucketAccesses with its service account, which the chart's ClusterRole already lets list
+them; outside a pod it does neither and names keys `ba-<uid>`.
+
 ### How it maps to the API
 
 | COSI | Ankra Cloud |
@@ -333,8 +354,9 @@ credentials Secret wherever the BucketAccess is) but cannot list or watch them.
 | `DriverGetInfo` | The driver name `cosi.ankra.cloud`. |
 | `DriverCreateBucket` | `enable_object_storage` (`POST /v1/object-storage`, idempotent) in the class's `zone`, then S3 `CreateBucket` with the zone's key. The bucket name is the account's `bucket_prefix` (zones on the single-node S3 server require it), then `bucketNamePrefix`, then the COSI bucket name: lowercased, any other run of characters outside a-z, 0-9 and single dots turned into `-`, and over 63 characters shortened to its start plus a hash, so retries derive the same name. `BucketAlreadyOwnedByYou` (or `BucketAlreadyExists` for a bucket the key can open) is success; a name another account holds is `FAILED_PRECONDITION`. The bucket id is `<zone>/<bucket name>`. |
 | `DriverDeleteBucket` | S3 `DeleteBucket`. A missing bucket, or a zone without object storage, is success; a bucket that still holds objects is `FAILED_PRECONDITION` and is never emptied by the driver. The sidecar retries until someone empties it. |
-| `DriverGrantBucketAccess` | `create_object_storage_bucket_key` (`POST /v1/object-storage/{zone}/bucket-keys`) with the access's name (`ba-<uid>`), so a retry gets the same key. Returns it as `s3` credentials. Only `authenticationType: Key`; `IAM` is `UNIMPLEMENTED`. A zone on the single-node S3 server is `FAILED_PRECONDITION`. |
-| `DriverRevokeBucketAccess` | `revoke_object_storage_bucket_key` (`DELETE /v1/object-storage/{zone}/bucket-keys/{name}`). A key that is gone is success. |
+| `DriverGrantBucketAccess` | `create_object_storage_bucket_key` (`POST /v1/object-storage/{zone}/bucket-keys`) named after the access and the installation (`ba-<uid>-<tag>`), so a retry, also after a timeout, gets the same key. Returns it as `s3` credentials with the key's name as the account id. Only `authenticationType: Key`; `IAM` is `UNIMPLEMENTED`. A zone on the single-node S3 server is `FAILED_PRECONDITION`, and so is a key the driver revoked. |
+| `DriverRevokeBucketAccess` | `revoke_object_storage_bucket_key` (`DELETE /v1/object-storage/{zone}/bucket-keys/{name}`) of the account id, and of its untagged `ba-<uid>`. A key that is gone is success; one whose grant is running is `ABORTED`. With no account id, the keys to the bucket that no BucketAccess needs (see above). |
+| (every 10 minutes) | `list_object_storage` and `list_object_storage_bucket_keys`, then the cluster's BucketAccesses, then `revoke_object_storage_bucket_key` of the keys whose BucketAccess is being deleted or gone (see above). |
 
 API errors map to gRPC codes as for the CSI driver, plus 402 (no payment method) as `FAILED_PRECONDITION`.
 
@@ -343,7 +365,8 @@ API errors map to gRPC codes as for the CSI driver, plus 402 (no payment method)
 - **No keys on single-node zones.** Only replicated object storage (backend `rgw`) can hold a key to one bucket. In a
   zone on the single-node S3 server (backend `ankra-s3-single`) buckets are created and deleted, and a BucketAccess is
   refused.
-- **500 keys per zone.** An account has at most 500 bucket keys in a zone.
+- **500 keys per zone.** An account has at most 500 bucket keys in a zone. Keys of BucketAccesses that are gone are
+  revoked (see above), except those named `ba-<uid>` alone.
 - **No bucket quotas.** Buckets share the account's quota in the zone (`quota_bytes`); there is no per-bucket size
   limit.
 - **Deletion needs an empty bucket.** With `deletionPolicy: Delete`, a bucket is deleted only once it is empty. Use
@@ -383,7 +406,7 @@ what each release changed.
 | --- | --- |
 | `cmd/ankra-cloud-csi` | The binary: `-mode controller`, `-mode node` or `-mode all`. |
 | `cmd/ankra-cloud-cosi` | The COSI driver binary (listens on `COSI_ENDPOINT`). |
-| `internal/cosi` | The COSI identity and provisioner services, bucket naming, and the S3 client (AWS SDK for Go v2). |
+| `internal/cosi` | The COSI identity and provisioner services, bucket and key naming, the reaper of keys whose BucketAccess is gone with its BucketAccess lister, and the S3 client (AWS SDK for Go v2). |
 | `internal/driver` | Identity, controller and node services; `Host` is the node's mounts and disks (`HostOS` uses `k8s.io/mount-utils`). |
 | `internal/cloud` | `API`, the narrow interface over the calls the driver makes, and `Client`, its implementation. |
 | `internal/cloud/cloudfake` | The in-memory API the unit tests and csi-sanity run against. |

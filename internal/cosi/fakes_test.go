@@ -6,8 +6,11 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sort"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ankraio/ankra-cloud-csi/internal/cloud"
 )
@@ -28,15 +31,56 @@ type fakeAPI struct {
 	enabled        map[string]cloud.ObjectStorage
 	// bucketKeys are the bucket keys by `<zone>/<name>`, each with the bucket it opens.
 	bucketKeys map[string]string
+	// bucketKeysCreatedAt is when each bucket key was made, by `<zone>/<name>`, on clock.
+	bucketKeysCreatedAt map[string]time.Time
 	// noBucket makes CreateObjectStorageBucketKey answer 404 for these buckets.
 	noBucket map[string]bool
-	failures map[string]int
-	calls    map[string]int
+	// failAfterCreate makes the next CreateObjectStorageBucketKey make the key and then answer this error, as a call
+	// whose answer never arrived does.
+	failAfterCreate error
+	// createGate, when set, holds every CreateObjectStorageBucketKey after it is sent until the test lets it go on.
+	createGate *callGate
+	clock      *testClock
+	failures   map[string]int
+	calls      map[string]int
 }
 
 func newFakeAPI() *fakeAPI {
 	return &fakeAPI{bucketPrefixes: map[string]string{}, enabled: map[string]cloud.ObjectStorage{},
-		bucketKeys: map[string]string{}, noBucket: map[string]bool{}, failures: map[string]int{}, calls: map[string]int{}}
+		bucketKeys: map[string]string{}, bucketKeysCreatedAt: map[string]time.Time{}, noBucket: map[string]bool{},
+		clock: newTestClock(), failures: map[string]int{}, calls: map[string]int{}}
+}
+
+// testClock is a clock the test moves.
+type testClock struct {
+	mutex sync.Mutex
+	now   time.Time
+}
+
+func newTestClock() *testClock {
+	return &testClock{now: time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)}
+}
+
+func (clock *testClock) Now() time.Time {
+	clock.mutex.Lock()
+	defer clock.mutex.Unlock()
+	return clock.now
+}
+
+func (clock *testClock) advance(duration time.Duration) {
+	clock.mutex.Lock()
+	defer clock.mutex.Unlock()
+	clock.now = clock.now.Add(duration)
+}
+
+// callGate holds a call: started receives once the call is under way, and the call goes on when release is closed.
+type callGate struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func newCallGate() *callGate {
+	return &callGate{started: make(chan struct{}, 1), release: make(chan struct{})}
 }
 
 func (api *fakeAPI) record(method string) error {
@@ -100,7 +144,68 @@ func bucketKey(name string) cloud.ObjectStorageKey {
 	return cloud.ObjectStorageKey{AccessKeyID: "BUCKETKEY-" + name, SecretAccessKey: "bucket-secret-" + name}
 }
 
+func (api *fakeAPI) ListObjectStorage(_ context.Context) ([]cloud.ObjectStorage, error) {
+	api.mutex.Lock()
+	defer api.mutex.Unlock()
+	if failure := api.record("ListObjectStorage"); failure != nil {
+		return nil, failure
+	}
+	storages := make([]cloud.ObjectStorage, 0, len(api.enabled))
+	for _, storage := range api.enabled {
+		storages = append(storages, storage)
+	}
+	sort.Slice(storages, func(first, second int) bool { return storages[first].Zone < storages[second].Zone })
+	return storages, nil
+}
+
+func (api *fakeAPI) ListObjectStorageBucketKeys(_ context.Context, zone string) ([]cloud.ObjectStorageBucketKey, error) {
+	api.mutex.Lock()
+	defer api.mutex.Unlock()
+	if failure := api.record("ListObjectStorageBucketKeys"); failure != nil {
+		return nil, failure
+	}
+	if _, isEnabled := api.enabled[zone]; !isEnabled {
+		return nil, cloud.NewError(http.StatusNotFound, "object storage is not enabled")
+	}
+	var keys []cloud.ObjectStorageBucketKey
+	for zoneAndName, bucket := range api.bucketKeys {
+		keyZone, name, _ := strings.Cut(zoneAndName, "/")
+		if keyZone == zone {
+			keys = append(keys, cloud.ObjectStorageBucketKey{Zone: zone, Bucket: bucket, Name: name,
+				CreatedAt: api.bucketKeysCreatedAt[zoneAndName]})
+		}
+	}
+	sort.Slice(keys, func(first, second int) bool { return keys[first].Name < keys[second].Name })
+	return keys, nil
+}
+
+// addBucketKey puts a bucket key on the account as if a grant had made it now.
+func (api *fakeAPI) addBucketKey(zone string, bucket string, name string) {
+	api.mutex.Lock()
+	defer api.mutex.Unlock()
+	api.bucketKeys[zone+"/"+name] = bucket
+	api.bucketKeysCreatedAt[zone+"/"+name] = api.clock.Now()
+}
+
+func (api *fakeAPI) bucketKeyNames() []string {
+	api.mutex.Lock()
+	defer api.mutex.Unlock()
+	names := make([]string, 0, len(api.bucketKeys))
+	for zoneAndName := range api.bucketKeys {
+		names = append(names, zoneAndName)
+	}
+	sort.Strings(names)
+	return names
+}
+
 func (api *fakeAPI) CreateObjectStorageBucketKey(_ context.Context, zone string, bucket string, name string) (cloud.ObjectStorageKey, error) {
+	api.mutex.Lock()
+	gate := api.createGate
+	api.mutex.Unlock()
+	if gate != nil {
+		gate.started <- struct{}{}
+		<-gate.release
+	}
 	api.mutex.Lock()
 	defer api.mutex.Unlock()
 	if failure := api.record("CreateObjectStorageBucketKey"); failure != nil {
@@ -116,7 +221,14 @@ func (api *fakeAPI) CreateObjectStorageBucketKey(_ context.Context, zone string,
 	if opened, exists := api.bucketKeys[zone+"/"+name]; exists && opened != bucket {
 		return cloud.ObjectStorageKey{}, cloud.NewError(http.StatusConflict, "the name is a key to another bucket")
 	}
-	api.bucketKeys[zone+"/"+name] = bucket
+	if _, exists := api.bucketKeys[zone+"/"+name]; !exists {
+		api.bucketKeys[zone+"/"+name] = bucket
+		api.bucketKeysCreatedAt[zone+"/"+name] = api.clock.Now()
+	}
+	if failure := api.failAfterCreate; failure != nil {
+		api.failAfterCreate = nil
+		return cloud.ObjectStorageKey{}, failure
+	}
 	return bucketKey(name), nil
 }
 
@@ -130,7 +242,46 @@ func (api *fakeAPI) RevokeObjectStorageBucketKey(_ context.Context, zone string,
 		return cloud.NewError(http.StatusNotFound, "the account has no such bucket key in this zone")
 	}
 	delete(api.bucketKeys, zone+"/"+name)
+	delete(api.bucketKeysCreatedAt, zone+"/"+name)
 	return nil
+}
+
+// fakeAccesses is the cluster's BucketAccesses.
+type fakeAccesses struct {
+	mutex   sync.Mutex
+	states  map[string]BucketAccessState
+	failure error
+	calls   int
+}
+
+func newFakeAccesses() *fakeAccesses {
+	return &fakeAccesses{states: map[string]BucketAccessState{}}
+}
+
+func (accesses *fakeAccesses) ListBucketAccesses(_ context.Context) ([]BucketAccessState, error) {
+	accesses.mutex.Lock()
+	defer accesses.mutex.Unlock()
+	accesses.calls++
+	if accesses.failure != nil {
+		return nil, accesses.failure
+	}
+	states := make([]BucketAccessState, 0, len(accesses.states))
+	for _, state := range accesses.states {
+		states = append(states, state)
+	}
+	return states, nil
+}
+
+func (accesses *fakeAccesses) set(uid string, isDeleting bool) {
+	accesses.mutex.Lock()
+	defer accesses.mutex.Unlock()
+	accesses.states[uid] = BucketAccessState{UID: uid, IsDeleting: isDeleting}
+}
+
+func (accesses *fakeAccesses) remove(uid string) {
+	accesses.mutex.Lock()
+	defer accesses.mutex.Unlock()
+	delete(accesses.states, uid)
 }
 
 // fakeBuckets is an in-memory S3 server shared by every zone: buckets with their object counts, and bucket names
@@ -203,6 +354,20 @@ func (buckets *fakeBuckets) HeadBucket(_ context.Context, name string) error {
 		return fmt.Errorf("%w: NotFound", ErrBucketNotFound)
 	}
 	return nil
+}
+
+// testInstallationTag is the installation tag of a driver that reaps keys in a test.
+const testInstallationTag = "0123456789ab"
+
+// newReapingDriver is a driver that tags its keys and reads the cluster's BucketAccesses, on the fake API's clock.
+func newReapingDriver(t *testing.T, api *fakeAPI, accesses *fakeAccesses) *Driver {
+	t.Helper()
+	cosiDriver, driverError := New(Options{API: api, Buckets: newFakeBuckets().factory, InstallationTag: testInstallationTag,
+		BucketAccesses: accesses, Now: api.clock.Now, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if driverError != nil {
+		t.Fatalf("New: %v", driverError)
+	}
+	return cosiDriver
 }
 
 func newTestDriver(t *testing.T, api *fakeAPI, buckets *fakeBuckets) *Driver {

@@ -5,6 +5,17 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Fixed
+
+- `ankra-cloud-cosi`: a key to one bucket is no longer left on the account when its BucketAccess is deleted while the
+  key is being granted. The COSI v0.2.2 sidecar puts its finalizer on a BucketAccess and records the key's name only
+  after the grant, so such a BucketAccess was gone without a revoke, or revoked with no account id, which the driver
+  refused. Keys are now named `ba-<uid>-<tag>` after their BucketAccess and the driver's installation (a hash of its
+  service account's UID), and every 10 minutes (`-reap-interval`) the driver revokes the keys whose BucketAccess is
+  being deleted, and its own keys whose BucketAccess is gone. A revoke with no account id revokes the bucket's keys no
+  BucketAccess needs; a revoke while the same key is being granted is retried after the grant; a grant after its key
+  was revoked is refused. It lists BucketAccesses with the RBAC the chart already grants.
+
 ### Security
 
 - `ankra-cloud-cosi` v0.2.0, chart `ankra-cloud-cosi` 0.3.0: every BucketAccess gets an S3 key of its own that opens its
