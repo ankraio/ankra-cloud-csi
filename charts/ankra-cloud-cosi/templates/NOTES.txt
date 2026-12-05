@@ -21,7 +21,7 @@ No BucketAccessClass was created (bucketAccessClass.enabled is false).
 
 Every BucketAccess gets an S3 key that opens its bucket and nothing else. Deleting the BucketAccess revokes the key.
 
-Secrets granted by chart 0.2.0 or earlier hold the Ankra Cloud account's own key, which opens every bucket of the
+Secrets granted by a chart before 0.3.0 hold the Ankra Cloud account's own key, which opens every bucket of the
 account in the zone, and deleting their BucketAccess does not revoke it. Create those BucketAccesses again, then rotate
 the account's key in the zone.
 
