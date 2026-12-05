@@ -228,19 +228,24 @@ and the COSI API is still alpha.
 ### Install
 
 1. The COSI CRDs and controller, release v0.2.2 (the last release of the `v1alpha1` API, which the driver and its
-   pinned sidecar speak). `deploy/cosi-controller` is the upstream install at that tag with the controller image
-   pinned to the promoted release by digest:
+   pinned sidecar speak), from the `cosi-controller` chart in Ankra's chart catalogue. It pins the controller image by
+   digest and keeps the CRDs on uninstall, because deleting a CRD deletes every claim and access of its kind:
 
    ```bash
-   kubectl apply -k 'https://github.com/ankraio/ankra-cloud-csi//deploy/cosi-controller?ref=main'
-   kubectl -n container-object-storage-system rollout status deployment/container-object-storage-controller
+   helm repo add ankra https://ankraio.github.io/ankra-charts
+   helm install cosi-controller ankra/cosi-controller --version 0.2.2 \
+     -n container-object-storage-system --create-namespace
    ```
+
+   A cluster without Helm can apply `deploy/cosi-controller` instead, the upstream install at the same tag with the
+   same pinned image (`kubectl apply -k 'https://github.com/ankraio/ankra-cloud-csi//deploy/cosi-controller?ref=main'`).
+   Use one or the other: both create the same objects.
 
 2. The driver, with an API token whose user can operate object storage. It reads the token the same way as the CSI
    chart, so the CSI driver's Secret serves both:
 
    ```bash
-   helm install ankra-cloud-cosi oci://share.ankra.cloud/charts/ankra-cloud-cosi --version 0.3.0 -n kube-system \
+   helm install ankra-cloud-cosi oci://share.ankra.cloud/charts/ankra-cloud-cosi --version 0.3.2 -n kube-system \
      --set api.existingSecret=ankra-cloud-csi-api --set bucketClass.zone=<zone>
    ```
 

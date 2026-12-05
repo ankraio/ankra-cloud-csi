@@ -8,9 +8,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-cosi
     app.kubernetes.io/instance: ankra-cloud-cosi
-    app.kubernetes.io/version: "v0.2.0"
+    app.kubernetes.io/version: "v0.2.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-cosi-0.3.0
+    helm.sh/chart: ankra-cloud-cosi-0.3.2
 ---
 # Source: ankra-cloud-cosi/templates/rbac.yaml
 # What the objectstorage provisioner sidecar reads and writes: Buckets and BucketAccesses with their status, the
@@ -27,9 +27,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-cosi
     app.kubernetes.io/instance: ankra-cloud-cosi
-    app.kubernetes.io/version: "v0.2.0"
+    app.kubernetes.io/version: "v0.2.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-cosi-0.3.0
+    helm.sh/chart: ankra-cloud-cosi-0.3.2
 rules:
   - apiGroups: ["objectstorage.k8s.io"]
     resources: ["buckets", "bucketaccesses", "bucketclaims"]
@@ -55,9 +55,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-cosi
     app.kubernetes.io/instance: ankra-cloud-cosi
-    app.kubernetes.io/version: "v0.2.0"
+    app.kubernetes.io/version: "v0.2.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-cosi-0.3.0
+    helm.sh/chart: ankra-cloud-cosi-0.3.2
 subjects:
   - kind: ServiceAccount
     name: ankra-cloud-cosi
@@ -77,9 +77,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-cosi
     app.kubernetes.io/instance: ankra-cloud-cosi
-    app.kubernetes.io/version: "v0.2.0"
+    app.kubernetes.io/version: "v0.2.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-cosi-0.3.0
+    helm.sh/chart: ankra-cloud-cosi-0.3.2
 rules:
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
@@ -94,9 +94,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-cosi
     app.kubernetes.io/instance: ankra-cloud-cosi
-    app.kubernetes.io/version: "v0.2.0"
+    app.kubernetes.io/version: "v0.2.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-cosi-0.3.0
+    helm.sh/chart: ankra-cloud-cosi-0.3.2
 subjects:
   - kind: ServiceAccount
     name: ankra-cloud-cosi
@@ -115,9 +115,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-cosi
     app.kubernetes.io/instance: ankra-cloud-cosi
-    app.kubernetes.io/version: "v0.2.0"
+    app.kubernetes.io/version: "v0.2.1"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-cosi-0.3.0
+    helm.sh/chart: ankra-cloud-cosi-0.3.2
 spec:
   replicas: 1
   selector:
@@ -129,9 +129,9 @@ spec:
       labels:
         app.kubernetes.io/name: ankra-cloud-cosi
         app.kubernetes.io/instance: ankra-cloud-cosi
-        app.kubernetes.io/version: "v0.2.0"
+        app.kubernetes.io/version: "v0.2.1"
         app.kubernetes.io/managed-by: Helm
-        helm.sh/chart: ankra-cloud-cosi-0.3.0
+        helm.sh/chart: ankra-cloud-cosi-0.3.2
     spec:
       serviceAccountName: ankra-cloud-cosi
       tolerations:
@@ -146,7 +146,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: ankra-cloud-cosi
-          image: share.ankra.cloud/library/ankra-cloud-cosi:v0.2.0
+          image: share.ankra.cloud/library/ankra-cloud-cosi:v0.2.1
           imagePullPolicy: IfNotPresent
           env:
             - name: COSI_ENDPOINT
