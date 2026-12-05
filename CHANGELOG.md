@@ -7,6 +7,14 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 
+- `ankra-cloud-cosi` v0.2.0, chart `ankra-cloud-cosi` 0.3.0: every BucketAccess gets an S3 key of its own that opens its
+  bucket and nothing else, held to it by the object store, and deleting the BucketAccess revokes the key. Before, every
+  access got the account's one key in the zone, which opens every bucket of the account there, and revoking did nothing.
+  The `ankra-objects-key` BucketAccessClass is created by default again (`bucketAccessClass.enabled: true`). A
+  BucketAccess in a zone on the single-node S3 server is refused, since that server has no keys to one bucket.
+  **Upgrading:** Secrets granted earlier keep the account's key. Create their BucketAccesses again, then rotate the
+  account's key in the zone (`rotate_object_storage_keys`).
+
 - Chart `ankra-cloud-csi` 0.5.0-rc.1: the six Kubernetes CSI sidecars move to their current releases, pinned by tag
   and digest, clearing CVE-2025-68121 and CVE-2026-33186 (CRITICAL), which every earlier chart carries:
   csi-provisioner v5.2.0 to v6.4.1, csi-attacher v4.8.1 to v4.13.1, csi-resizer v1.13.2 to v2.3.1, csi-snapshotter

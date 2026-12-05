@@ -1,6 +1,7 @@
 // Package cosi is the COSI driver cosi.ankra.cloud: the identity and provisioner services of the Container Object
 // Storage Interface (cosi.v1alpha1) over Ankra Cloud object storage. The Ankra Cloud API enables object storage in a
-// zone and hands out the account's one S3 key there; buckets are created and deleted with the S3 API under that key.
+// zone; buckets are created and deleted with the S3 API under the account's key there, which never leaves the driver.
+// Every BucketAccess gets an S3 key of its own that opens its bucket alone.
 package cosi
 
 import (
@@ -45,6 +46,11 @@ type ObjectStorageAPI interface {
 	GetObjectStorage(ctx context.Context, zone string) (cloud.ObjectStorage, error)
 	// GetObjectStorageKey reads the account's key in the zone.
 	GetObjectStorageKey(ctx context.Context, zone string) (cloud.ObjectStorageKey, error)
+	// CreateObjectStorageBucketKey makes an S3 key that opens bucket alone; the same name and bucket answer the same key.
+	// 404 when the account has no such bucket in the zone, 409 when the zone's object storage has no bucket keys.
+	CreateObjectStorageBucketKey(ctx context.Context, zone string, bucket string, name string) (cloud.ObjectStorageKey, error)
+	// RevokeObjectStorageBucketKey makes a bucket key stop working; 404 when it is gone.
+	RevokeObjectStorageBucketKey(ctx context.Context, zone string, name string) error
 }
 
 var _ ObjectStorageAPI = (*cloud.Client)(nil)

@@ -26,13 +26,17 @@ type fakeAPI struct {
 	// bucketPrefixes is the account bucket prefix a zone gets once enabled (single-node zones).
 	bucketPrefixes map[string]string
 	enabled        map[string]cloud.ObjectStorage
-	failures       map[string]int
-	calls          map[string]int
+	// bucketKeys are the bucket keys by `<zone>/<name>`, each with the bucket it opens.
+	bucketKeys map[string]string
+	// noBucket makes CreateObjectStorageBucketKey answer 404 for these buckets.
+	noBucket map[string]bool
+	failures map[string]int
+	calls    map[string]int
 }
 
 func newFakeAPI() *fakeAPI {
 	return &fakeAPI{bucketPrefixes: map[string]string{}, enabled: map[string]cloud.ObjectStorage{},
-		failures: map[string]int{}, calls: map[string]int{}}
+		bucketKeys: map[string]string{}, noBucket: map[string]bool{}, failures: map[string]int{}, calls: map[string]int{}}
 }
 
 func (api *fakeAPI) record(method string) error {
@@ -89,6 +93,44 @@ func (api *fakeAPI) GetObjectStorageKey(_ context.Context, zone string) (cloud.O
 		return cloud.ObjectStorageKey{}, cloud.NewError(http.StatusNotFound, "object storage is not enabled")
 	}
 	return api.key(), nil
+}
+
+// bucketKey is the key the fake answers for a bucket key: never the account's.
+func bucketKey(name string) cloud.ObjectStorageKey {
+	return cloud.ObjectStorageKey{AccessKeyID: "BUCKETKEY-" + name, SecretAccessKey: "bucket-secret-" + name}
+}
+
+func (api *fakeAPI) CreateObjectStorageBucketKey(_ context.Context, zone string, bucket string, name string) (cloud.ObjectStorageKey, error) {
+	api.mutex.Lock()
+	defer api.mutex.Unlock()
+	if failure := api.record("CreateObjectStorageBucketKey"); failure != nil {
+		return cloud.ObjectStorageKey{}, failure
+	}
+	storage, isEnabled := api.enabled[zone]
+	if !isEnabled || api.noBucket[bucket] {
+		return cloud.ObjectStorageKey{}, cloud.NewError(http.StatusNotFound, "the account has no such bucket in this zone")
+	}
+	if storage.Backend == cloud.ObjectStorageBackendSingleNode {
+		return cloud.ObjectStorageKey{}, cloud.NewError(http.StatusConflict, "the zone has no keys to one bucket")
+	}
+	if opened, exists := api.bucketKeys[zone+"/"+name]; exists && opened != bucket {
+		return cloud.ObjectStorageKey{}, cloud.NewError(http.StatusConflict, "the name is a key to another bucket")
+	}
+	api.bucketKeys[zone+"/"+name] = bucket
+	return bucketKey(name), nil
+}
+
+func (api *fakeAPI) RevokeObjectStorageBucketKey(_ context.Context, zone string, name string) error {
+	api.mutex.Lock()
+	defer api.mutex.Unlock()
+	if failure := api.record("RevokeObjectStorageBucketKey"); failure != nil {
+		return failure
+	}
+	if _, exists := api.bucketKeys[zone+"/"+name]; !exists {
+		return cloud.NewError(http.StatusNotFound, "the account has no such bucket key in this zone")
+	}
+	delete(api.bucketKeys, zone+"/"+name)
+	return nil
 }
 
 // fakeBuckets is an in-memory S3 server shared by every zone: buckets with their object counts, and bucket names

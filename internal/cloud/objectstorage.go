@@ -35,8 +35,8 @@ type ObjectStorage struct {
 	UsedBytes    int64
 }
 
-// ObjectStorageKey is the account's S3 key in a zone. There is one per account and zone; it opens every bucket of the
-// account there.
+// ObjectStorageKey is an S3 key pair: the account's key in a zone, which opens every bucket of the account there, or a
+// bucket key, which opens one bucket.
 type ObjectStorageKey struct {
 	AccessKeyID     string
 	SecretAccessKey string
@@ -75,6 +75,26 @@ func (client *Client) GetObjectStorageKey(ctx context.Context, zone string) (Obj
 		return ObjectStorageKey{}, getError
 	}
 	return objectStorageKeyFromAPI(answer.Credentials), nil
+}
+
+// CreateObjectStorageBucketKey makes an S3 key that opens one bucket in the zone and nothing else, or answers the key of
+// that name again when it opens the same bucket (create_object_storage_bucket_key). A bucket the account does not have
+// in the zone is a 404 API error; a zone whose object storage has no bucket keys is a 409.
+func (client *Client) CreateObjectStorageBucketKey(ctx context.Context, zone string, bucket string, name string) (ObjectStorageKey, error) {
+	created, createError := client.generated.CreateObjectStorageBucketKey(ctx,
+		ankraapi.CreateObjectStorageBucketKeyParameters{Zone: zone},
+		ankraapi.CreateObjectStorageBucketKeyRequest{Bucket: bucket, Name: name})
+	if createError != nil {
+		return ObjectStorageKey{}, createError
+	}
+	return objectStorageKeyFromAPI(created.Credentials), nil
+}
+
+// RevokeObjectStorageBucketKey makes the bucket key stop working; the objects it wrote stay
+// (revoke_object_storage_bucket_key). A key that is gone is a 404 API error.
+func (client *Client) RevokeObjectStorageBucketKey(ctx context.Context, zone string, name string) error {
+	return client.generated.RevokeObjectStorageBucketKey(ctx,
+		ankraapi.RevokeObjectStorageBucketKeyParameters{Zone: zone, Name: name})
 }
 
 func objectStorageFromAPI(storage ankraapi.ObjectStorage) ObjectStorage {
