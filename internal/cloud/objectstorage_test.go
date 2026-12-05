@@ -3,6 +3,7 @@ package cloud
 import (
 	"context"
 	"testing"
+	"time"
 )
 
 const objectStorageJSON = `{"id":"os-1","zone":"fsn1","endpoint":"https://s3.fsn1.example.test","certificate_authority":"-----BEGIN CERTIFICATE-----\nAA\n-----END CERTIFICATE-----\n",
@@ -76,5 +77,41 @@ func TestObjectStorageBucketKeysAreCreatedForABucketAndRevokedByName(t *testing.
 	}
 	if revokeError := client.RevokeObjectStorageBucketKey(context.Background(), "fsn1", "ba-2"); !IsNotFound(revokeError) {
 		t.Fatalf("revoking a key that is gone answered %v, want 404", revokeError)
+	}
+}
+
+func TestListObjectStorageAnswersEveryZone(t *testing.T) {
+	client, _ := newAPIServer(t, map[string]string{
+		"GET /v1/object-storage": `{"items":[` + objectStorageJSON + `],"next_cursor":null}`,
+	})
+	storages, listError := client.ListObjectStorage(context.Background())
+	if listError != nil || len(storages) != 1 || storages[0].Zone != "fsn1" || storages[0].Backend != ObjectStorageBackendSingleNode {
+		t.Fatalf("ListObjectStorage: %+v %v", storages, listError)
+	}
+}
+
+func TestListObjectStorageBucketKeysListsThemByNameWithoutSecrets(t *testing.T) {
+	client, calls := newAPIServer(t, map[string]string{
+		"GET /v1/object-storage/fsn1/bucket-keys": `{"items":[{"id":"bk-1","zone":"fsn1","bucket":"uploads","name":"ba-1",
+"access_key_id":"AKIDEXAMPLE","revoking":false,"created_at":"2026-12-04T12:00:00Z"},{"id":"bk-2","zone":"fsn1","bucket":"logs",
+"name":"ba-2","access_key_id":null,"revoking":true,"created_at":"2026-12-05T08:30:00Z"}],"next_cursor":null}`,
+	})
+	keys, listError := client.ListObjectStorageBucketKeys(context.Background(), "fsn1")
+	if listError != nil || len(keys) != 2 {
+		t.Fatalf("ListObjectStorageBucketKeys: %+v %v", keys, listError)
+	}
+	first, second := keys[0], keys[1]
+	if first.Zone != "fsn1" || first.Bucket != "uploads" || first.Name != "ba-1" || first.IsRevoking ||
+		!first.CreatedAt.Equal(time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)) {
+		t.Fatalf("first key %+v", first)
+	}
+	if second.Bucket != "logs" || second.Name != "ba-2" || !second.IsRevoking {
+		t.Fatalf("second key %+v", second)
+	}
+	if recorded := *calls; len(recorded) != 1 || recorded[0].method != "GET" {
+		t.Fatalf("calls %+v", recorded)
+	}
+	if _, missingError := client.ListObjectStorageBucketKeys(context.Background(), "zone-b"); !IsNotFound(missingError) {
+		t.Fatalf("a zone without object storage answered %v, want 404", missingError)
 	}
 }

@@ -152,9 +152,11 @@ func (driver *Driver) DriverDeleteBucket(ctx context.Context, request *cosiapi.D
 }
 
 // DriverGrantBucketAccess makes an S3 key that opens the access's bucket and nothing else, and answers it as the S3
-// credentials of the access. The key is named after the access, so a retry answers the key the first attempt made. Only
-// the Key authentication type is supported. A zone whose object storage cannot hold a key to one bucket is refused with
-// FAILED_PRECONDITION; the account's own key is never handed out.
+// credentials of the access, with the key's name as the account id. The key is named after the access and this
+// installation (keyName), so a retry, also one after a grant that timed out, answers the key the first attempt made.
+// While a grant or revoke of the same key runs, a second one is ABORTED, and a key this driver revoked is not made
+// again (FAILED_PRECONDITION). Only the Key authentication type is supported. A zone whose object storage cannot hold
+// a key to one bucket is refused with FAILED_PRECONDITION; the account's own key is never handed out.
 func (driver *Driver) DriverGrantBucketAccess(ctx context.Context, request *cosiapi.DriverGrantBucketAccessRequest) (*cosiapi.DriverGrantBucketAccessResponse, error) {
 	switch request.GetAuthenticationType() {
 	case cosiapi.AuthenticationType_Key:
@@ -173,16 +175,26 @@ func (driver *Driver) DriverGrantBucketAccess(ctx context.Context, request *cosi
 	if parseError != nil {
 		return nil, status.Error(codes.InvalidArgument, parseError.Error())
 	}
+	keyName := driver.keyName(accountName)
+	release, isLocked := driver.lock(accessLockPrefix + zone + "/" + keyName)
+	if !isLocked {
+		return nil, status.Errorf(codes.Aborted, "the key %s in zone %s is already being granted or revoked", keyName, zone)
+	}
+	defer release()
+	if driver.revoked.wasRevoked(zone+"/"+keyName, driver.options.Now()) {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"the key %s in zone %s was revoked: its BucketAccess is being deleted", keyName, zone)
+	}
 	storage, getError := driver.options.API.GetObjectStorage(ctx, zone)
 	if getError != nil {
 		return nil, apiStatus(getError, "read the object storage of zone %s", zone)
 	}
-	key, createError := driver.options.API.CreateObjectStorageBucketKey(ctx, zone, bucketName, accountName)
+	key, createError := driver.options.API.CreateObjectStorageBucketKey(ctx, zone, bucketName, keyName)
 	if createError != nil {
 		return nil, apiStatus(createError, "create a key to bucket %s in zone %s", bucketName, zone)
 	}
 	return &cosiapi.DriverGrantBucketAccessResponse{
-		AccountId: accountName,
+		AccountId: keyName,
 		Credentials: map[string]*cosiapi.CredentialDetails{
 			credentialsS3: {Secrets: map[string]string{
 				credentialsAccessKeyID:     key.AccessKeyID,
@@ -194,20 +206,68 @@ func (driver *Driver) DriverGrantBucketAccess(ctx context.Context, request *cosi
 	}, nil
 }
 
-// DriverRevokeBucketAccess makes the access's key stop working. A key that is gone is success: a retry finds it revoked
-// already, and an access granted before version 0.2.0 of the driver never had a key of its own.
+// DriverRevokeBucketAccess makes the access's key stop working; the account id is the key's name. A key that is gone is
+// success: a retry finds it revoked already, and an access granted before version 0.2.0 of the driver never had a key
+// of its own. A key whose grant is still running is ABORTED, and the sidecar retries the revoke once the grant is done.
+// A tagged key's untagged twin `ba-<uid>` goes too: a grant that failed under a driver that did not tag its keys and
+// was retried by one that does may have left it.
+//
+// The sidecar sends an empty account id when the access was deleted after the sidecar put its finalizer on it but
+// before it recorded the account id (see revokeUnnamed).
 func (driver *Driver) DriverRevokeBucketAccess(ctx context.Context, request *cosiapi.DriverRevokeBucketAccessRequest) (*cosiapi.DriverRevokeBucketAccessResponse, error) {
 	zone, bucketName, parseError := ParseBucketID(request.GetBucketId())
 	if parseError != nil {
 		return nil, status.Error(codes.InvalidArgument, parseError.Error())
 	}
-	accountName := request.GetAccountId()
-	if accountName == "" {
-		return nil, status.Error(codes.InvalidArgument, "the account id is required")
+	keyName := request.GetAccountId()
+	if keyName == "" {
+		return driver.revokeUnnamed(ctx, zone, bucketName)
 	}
-	revokeError := driver.options.API.RevokeObjectStorageBucketKey(ctx, zone, accountName)
-	if revokeError != nil && !cloud.IsNotFound(revokeError) {
-		return nil, apiStatus(revokeError, "revoke the key %s to bucket %s in zone %s", accountName, bucketName, zone)
+	keyNames := []string{keyName}
+	if uid, tag, isAccessKey := parseKeyName(keyName); isAccessKey && tag != "" {
+		keyNames = append(keyNames, accountNamePrefix+uid)
+	}
+	for _, name := range keyNames {
+		revokeError := driver.revokeKey(ctx, zone, name)
+		if errors.Is(revokeError, errKeyBusy) {
+			return nil, status.Errorf(codes.Aborted, "the key %s in zone %s is being granted or revoked", name, zone)
+		}
+		if revokeError != nil {
+			return nil, apiStatus(revokeError, "revoke the key %s to bucket %s in zone %s", name, bucketName, zone)
+		}
+	}
+	return &cosiapi.DriverRevokeBucketAccessResponse{}, nil
+}
+
+// revokeUnnamed answers a revoke without an account id. The key the access got, if its grant made one, is one of the
+// bucket's keys: every key to the bucket whose BucketAccess is being deleted, or that this installation made for a
+// BucketAccess that is gone, is revoked (see reap), and then the access may go. A driver that cannot list
+// BucketAccesses cannot tell which key was the access's; it lets the access go and logs that a key may be left.
+func (driver *Driver) revokeUnnamed(ctx context.Context, zone string, bucketName string) (*cosiapi.DriverRevokeBucketAccessResponse, error) {
+	if driver.options.BucketAccesses == nil {
+		driver.logger.Warn("a revoke named no key and the driver cannot list BucketAccesses: a key its grant made stays until revoked by hand",
+			"bucket", bucketName, "zone", zone)
+		return &cosiapi.DriverRevokeBucketAccessResponse{}, nil
+	}
+	keys, listError := driver.options.API.ListObjectStorageBucketKeys(ctx, zone)
+	if listError != nil {
+		if cloud.IsNotFound(listError) {
+			return &cosiapi.DriverRevokeBucketAccessResponse{}, nil
+		}
+		return nil, apiStatus(listError, "list the bucket keys of zone %s", zone)
+	}
+	bucketKeys := make([]cloud.ObjectStorageBucketKey, 0, len(keys))
+	for _, key := range keys {
+		if key.Bucket == bucketName {
+			bucketKeys = append(bucketKeys, key)
+		}
+	}
+	_, isBusy, reapError := driver.reap(ctx, bucketKeys)
+	if reapError != nil {
+		return nil, apiStatus(reapError, "revoke the keys to bucket %s in zone %s that no BucketAccess needs", bucketName, zone)
+	}
+	if isBusy {
+		return nil, status.Errorf(codes.Aborted, "a key to bucket %s in zone %s is being granted or revoked", bucketName, zone)
 	}
 	return &cosiapi.DriverRevokeBucketAccessResponse{}, nil
 }

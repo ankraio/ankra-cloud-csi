@@ -339,13 +339,25 @@ func TestRevokeBucketAccessRevokesItsKeyAlone(t *testing.T) {
 func TestRevokeBucketAccessValidatesItsRequest(t *testing.T) {
 	api := newFakeAPI()
 	cosiDriver := newTestDriver(t, api, newFakeBuckets())
-	_, missingAccountError := cosiDriver.DriverRevokeBucketAccess(context.Background(),
-		&cosiapi.DriverRevokeBucketAccessRequest{BucketId: testZone + "/objects"})
-	expectCode(t, missingAccountError, codes.InvalidArgument)
 	_, badIDError := cosiDriver.DriverRevokeBucketAccess(context.Background(),
 		&cosiapi.DriverRevokeBucketAccessRequest{BucketId: "objects", AccountId: "ba-6a1f0e2c"})
 	expectCode(t, badIDError, codes.InvalidArgument)
 	if len(api.calls) != 0 {
 		t.Fatalf("a refused revoke called the API: %v", api.calls)
+	}
+}
+
+// A driver that cannot list BucketAccesses cannot tell which key an unnamed revoke is for. Refusing would keep the
+// BucketAccess in Terminating for good and the key on the account all the same, so the access may go.
+func TestRevokeBucketAccessWithoutAnAccountIDLetsTheAccessGoWithoutAListOfAccesses(t *testing.T) {
+	api := newFakeAPI()
+	api.addBucketKey(testZone, "objects", "ba-6a1f0e2c")
+	cosiDriver := newTestDriver(t, api, newFakeBuckets())
+	if _, revokeError := cosiDriver.DriverRevokeBucketAccess(context.Background(),
+		&cosiapi.DriverRevokeBucketAccessRequest{BucketId: testZone + "/objects"}); revokeError != nil {
+		t.Fatalf("DriverRevokeBucketAccess: %v", revokeError)
+	}
+	if len(api.calls) != 0 || len(api.bucketKeys) != 1 {
+		t.Fatalf("calls %v, keys %v", api.calls, api.bucketKeys)
 	}
 }
