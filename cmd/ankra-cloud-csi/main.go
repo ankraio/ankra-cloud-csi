@@ -103,6 +103,14 @@ func run() error {
 	if selectedMode == driver.ModeNode || selectedMode == driver.ModeAll {
 		options.Host = driver.NewHostOS()
 	}
+	if selectedMode == driver.ModeController || selectedMode == driver.ModeAll {
+		attachments, attachmentsError := driver.NewInClusterAttachments()
+		if attachmentsError != nil {
+			logger.Warn("cannot ask Kubernetes what uses a volume: a volume the API calls attached is not deleted", "error", attachmentsError)
+		} else {
+			options.Attachments = attachments
+		}
+	}
 	csiDriver, driverError := driver.New(options)
 	if driverError != nil {
 		return driverError
