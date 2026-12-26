@@ -3,6 +3,7 @@ package driver
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/container-storage-interface/spec/lib/go/csi"
@@ -143,11 +144,38 @@ func (driver *Driver) NodeStageVolume(ctx context.Context, request *csi.NodeStag
 	if mkdirError := driver.options.Host.MakeDirectory(stagingPath); mkdirError != nil {
 		return nil, status.Errorf(codes.Internal, "create the staging path %s: %v", stagingPath, mkdirError)
 	}
-	options := append([]string{"defaults"}, capability.GetMount().GetMountFlags()...)
+	options := stagingMountOptions(filesystemType, capability.GetMount().GetMountFlags())
 	if mountError := driver.options.Host.FormatAndMount(device, stagingPath, filesystemType, options); mountError != nil {
 		return nil, status.Errorf(codes.Internal, "format and mount %s (%s) at %s: %v", device, filesystemType, stagingPath, mountError)
 	}
+	if hasMountOption(options, "ro") {
+		return &csi.NodeStageVolumeResponse{}, nil
+	}
+	// A volume restored from a snapshot or cloned into a larger claim has a larger disk than file system, and
+	// Kubernetes asks for no expansion of a new claim. At the right size this changes nothing. A failure keeps the
+	// mount: the kernel grows no ext4 file system that has errors, and such a volume has to stay usable.
+	if growError := driver.options.Host.ResizeFilesystem(device, stagingPath); growError != nil {
+		driver.logger.Warn("mounted the volume, but its file system could not grow to the size of the disk",
+			"volume", volumeID, "device", device, "error", growError)
+	}
 	return &csi.NodeStageVolumeResponse{}, nil
+}
+
+// stagingMountOptions adds what the file system needs to the StorageClass's mount flags. A restored or cloned XFS
+// volume carries its source's UUID, and the kernel refuses to mount one UUID twice on a node without nouuid.
+func stagingMountOptions(filesystemType string, mountFlags []string) []string {
+	options := append([]string{"defaults"}, mountFlags...)
+	if filesystemType == "xfs" && !hasMountOption(options, "nouuid") {
+		options = append(options, "nouuid")
+	}
+	return options
+}
+
+// hasMountOption also finds the option in an entry that holds several, such as "noatime,ro".
+func hasMountOption(options []string, name string) bool {
+	return slices.ContainsFunc(options, func(option string) bool {
+		return slices.Contains(strings.Split(option, ","), name)
+	})
 }
 
 // NodeUnstageVolume unmounts the staging path.

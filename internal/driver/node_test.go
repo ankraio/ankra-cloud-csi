@@ -82,6 +82,88 @@ func TestNodeStageHonoursTheFilesystemType(t *testing.T) {
 	expectCode(t, btrfsError, codes.InvalidArgument)
 }
 
+func TestNodeStageGrowsTheFilesystemToTheDisk(t *testing.T) {
+	host := newFakeHost()
+	csiDriver := newTestDriver(t, cloudfake.New(), host)
+	stagingPath := filepath.Join(t.TempDir(), "staging")
+	request := &csi.NodeStageVolumeRequest{VolumeId: nodeVolumeID, StagingTargetPath: stagingPath, VolumeCapability: mountCapability()}
+	if _, stageError := csiDriver.NodeStageVolume(context.Background(), request); stageError != nil {
+		t.Fatalf("NodeStageVolume: %v", stageError)
+	}
+	grown := "/dev/fake-" + cloud.DeviceSerialFor(nodeVolumeID) + "@" + stagingPath
+	if !slices.Equal(host.resized, []string{grown}) {
+		t.Fatalf("resized %v, want %s", host.resized, grown)
+	}
+	if _, againError := csiDriver.NodeStageVolume(context.Background(), request); againError != nil || len(host.resized) != 1 {
+		t.Fatalf("staging a staged volume: %v, resized %v", againError, host.resized)
+	}
+}
+
+// The kernel refuses to grow an ext4 file system that has errors, and mount-utils refuses types it does not know. Both
+// mount, so the driver must not turn them away.
+func TestNodeStageKeepsAVolumeThatCannotGrow(t *testing.T) {
+	host := newFakeHost()
+	host.resizeError = errors.New("resize2fs: Permission denied to resize filesystem")
+	csiDriver := newTestDriver(t, cloudfake.New(), host)
+	stagingPath := filepath.Join(t.TempDir(), "staging")
+	if _, stageError := csiDriver.NodeStageVolume(context.Background(), &csi.NodeStageVolumeRequest{VolumeId: nodeVolumeID,
+		StagingTargetPath: stagingPath, VolumeCapability: mountCapability()}); stageError != nil {
+		t.Fatalf("NodeStageVolume: %v", stageError)
+	}
+	if _, isMounted := host.mountAt(stagingPath); !isMounted || len(host.resized) != 1 {
+		t.Fatalf("mounted %v, resized %v", isMounted, host.resized)
+	}
+}
+
+func TestNodeStageDoesNotGrowAReadOnlyOrBlockVolume(t *testing.T) {
+	for name, flags := range map[string][]string{"own entry": {"ro"}, "in a list": {"noatime,ro"}} {
+		t.Run(name, func(t *testing.T) {
+			host := newFakeHost()
+			csiDriver := newTestDriver(t, cloudfake.New(), host)
+			capability := mountCapability()
+			capability.GetMount().MountFlags = flags
+			if _, stageError := csiDriver.NodeStageVolume(context.Background(), &csi.NodeStageVolumeRequest{VolumeId: nodeVolumeID,
+				StagingTargetPath: filepath.Join(t.TempDir(), "staging"), VolumeCapability: capability}); stageError != nil {
+				t.Fatalf("NodeStageVolume: %v", stageError)
+			}
+			if len(host.resized) != 0 {
+				t.Fatalf("resized %v", host.resized)
+			}
+		})
+	}
+	host := newFakeHost()
+	csiDriver := newTestDriver(t, cloudfake.New(), host)
+	if _, stageError := csiDriver.NodeStageVolume(context.Background(), &csi.NodeStageVolumeRequest{VolumeId: nodeVolumeID,
+		StagingTargetPath: filepath.Join(t.TempDir(), "staging"), VolumeCapability: blockCapability()}); stageError != nil || len(host.resized) != 0 {
+		t.Fatalf("block volume: %v, resized %v", stageError, host.resized)
+	}
+}
+
+func TestStagingMountOptions(t *testing.T) {
+	for name, testCase := range map[string]struct {
+		filesystemType string
+		mountFlags     []string
+		expected       []string
+	}{
+		"ext4":                    {"ext4", []string{"noatime"}, []string{"defaults", "noatime"}},
+		"xfs":                     {"xfs", nil, []string{"defaults", "nouuid"}},
+		"xfs with its own nouuid": {"xfs", []string{"noatime,nouuid"}, []string{"defaults", "noatime,nouuid"}},
+	} {
+		if options := stagingMountOptions(testCase.filesystemType, testCase.mountFlags); !slices.Equal(options, testCase.expected) {
+			t.Errorf("%s: %v, want %v", name, options, testCase.expected)
+		}
+	}
+}
+
+func TestOnlyXFSIsFormattedWithAProfile(t *testing.T) {
+	if options := formatOptionsFor("xfs"); !slices.Equal(options, []string{"-c", "options=" + xfsFormatProfile}) {
+		t.Errorf("xfs: %v", options)
+	}
+	if options := formatOptionsFor("ext4"); len(options) != 0 {
+		t.Errorf("ext4: %v", options)
+	}
+}
+
 func TestNodeStageWithoutTheDiskIsNotFound(t *testing.T) {
 	host := newFakeHost()
 	host.missingSerials[cloud.DeviceSerialFor(nodeVolumeID)] = true

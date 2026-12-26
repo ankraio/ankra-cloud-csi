@@ -7,12 +7,23 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- Chart `ankra-cloud-csi` 0.5.0-rc.2: a stall of the Kubernetes API server or etcd of 10 to 30 seconds no longer
+- Driver: a new XFS volume mounts again. The drivers from v0.3.1 to v0.3.5 formatted XFS with a feature of Linux 6.13
+  (`METADIR`), and a node with an older kernel refused to mount the volume; earlier ones used features of Linux 6.10.
+  XFS is now formatted with the features Linux 5.15 knows, and every image build checks that. ext4 was never affected.
+  **Upgrading:** an XFS volume that never mounted stays that way: delete its claim, which held no data, and create it
+  again. (ankra-6utn1y)
+- Driver: an XFS volume restored from a snapshot or cloned from a volume mounts on the node where its source is
+  mounted (`nouuid`). (ankra-6utn1y)
+- Driver: a volume restored from a snapshot or cloned into a larger claim gets the claim's size. The disk had it, but
+  the file system kept its source's size. A volume restored before the upgrade grows the next time it is mounted on a
+  node. One that cannot grow, such as an ext4 file system with errors, is mounted at the size it has and the node
+  plugin logs a warning. (ankra-xfjf8d)
+- Chart `ankra-cloud-csi` 0.5.0-rc.2: a stall of the Kubernetes API server or etcd of 10 to 25 seconds no longer
   restarts the four controller sidecars. Each one exits when it cannot renew its leader lease, and with the sidecars'
   defaults (15s lease, 10s to renew) every such stall stopped attach, provisioning, resize and snapshots until they were
   back. The chart now sets a 45s lease and 30s to renew it
-  (`controller.leaderElection`). After a crash or an upgrade the next sidecar waits up to 45s for the old lease,
-  before up to 15s.
+  (`controller.leaderElection`). After an upgrade, a drain or a lost node the new controller pod waits up to 45s for
+  the old leases, before up to 15s. A sidecar that restarts in the same pod takes its lease back at once.
 - `ankra-cloud-cosi`: a key to one bucket is no longer left on the account when its BucketAccess is deleted while the
   key is being granted. The COSI v0.2.2 sidecar puts its finalizer on a BucketAccess and records the key's name only
   after the grant, so such a BucketAccess was gone without a revoke, or revoked with no account id, which the driver
