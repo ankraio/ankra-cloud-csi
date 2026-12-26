@@ -93,7 +93,10 @@ type Options struct {
 	// CapacityCacheTTL is how long one read of a server's storage capacity answers GetCapacity
 	// (DefaultCapacityCacheTTL when zero, no caching when negative).
 	CapacityCacheTTL time.Duration
-	Logger           *slog.Logger
+	// Attachments is asked before DeleteVolume detaches a storage the API still calls attached. Without it such a
+	// storage is never detached and its delete is refused.
+	Attachments AttachmentChecker
+	Logger      *slog.Logger
 }
 
 // Driver serves the CSI services.

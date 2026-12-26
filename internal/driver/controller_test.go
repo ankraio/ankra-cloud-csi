@@ -584,6 +584,79 @@ func TestDeleteVolume(t *testing.T) {
 	expectCode(t, forbiddenError, codes.PermissionDenied)
 }
 
+// attachmentsFunc is an AttachmentChecker made of one function.
+type attachmentsFunc func(volumeID string, serverID string) (string, error)
+
+func (check attachmentsFunc) ReasonToKeepAttached(_ context.Context, volumeID string, serverID string) (string, error) {
+	return check(volumeID, serverID)
+}
+
+// A storage the API still called attached after Kubernetes had detached it was refused for good: nothing else detaches
+// it. It is detached only when nothing in the cluster uses it.
+func TestDeleteVolumeDetachesAStorageNothingUses(t *testing.T) {
+	api := cloudfake.New()
+	csiDriver := newTestDriver(t, api, newFakeHost())
+	created, _ := csiDriver.CreateVolume(context.Background(), createRequest("pvc-left-attached", gibibyte, nil))
+	volumeID := created.GetVolume().GetVolumeId()
+	if _, publishError := csiDriver.ControllerPublishVolume(context.Background(), &csi.ControllerPublishVolumeRequest{
+		VolumeId: volumeID, NodeId: testServerID, VolumeCapability: mountCapability()}); publishError != nil {
+		t.Fatalf("ControllerPublishVolume: %v", publishError)
+	}
+	deleteWith := func(reason string, checkError error) error {
+		csiDriver.options.Attachments = attachmentsFunc(func(askedVolume string, askedServer string) (string, error) {
+			if askedVolume != volumeID || askedServer != testServerID {
+				t.Fatalf("asked about volume %s on server %s", askedVolume, askedServer)
+			}
+			return reason, checkError
+		})
+		_, deleteError := csiDriver.DeleteVolume(context.Background(), &csi.DeleteVolumeRequest{VolumeId: volumeID})
+		return deleteError
+	}
+
+	expectCode(t, deleteWith("that server is not a node of this cluster", nil), codes.FailedPrecondition)
+	expectCode(t, deleteWith("", errors.New("the API server is away")), codes.Unavailable)
+	if api.Calls("DetachVolume") != 0 || api.Calls("DeleteVolume") != 0 {
+		t.Fatalf("%d detaches and %d deletes of a storage that may be in use", api.Calls("DetachVolume"), api.Calls("DeleteVolume"))
+	}
+
+	api.FailWith("DetachVolume", http.StatusForbidden)
+	expectCode(t, deleteWith("", nil), codes.PermissionDenied)
+	expectStorages(t, api, "pvc-left-attached", 1)
+	api.FailWith("DetachVolume", 0)
+	if deleteError := deleteWith("", nil); deleteError != nil {
+		t.Fatalf("DeleteVolume of an attached storage nothing uses: %v", deleteError)
+	}
+	expectStorages(t, api, "pvc-left-attached", 0)
+}
+
+// A pod can start to use the storage while the delete waits for an operation that holds the server.
+func TestDeleteVolumeAsksAgainBeforeEveryDetach(t *testing.T) {
+	api := cloudfake.New()
+	csiDriver := newTestDriver(t, api, newFakeHost())
+	left := storageNamed("pvc-used-again", 1, cloud.StorageStateOnline)
+	left.ServerID = testServerID
+	api.AddVolume(left)
+	resize := cloud.Operation{ID: "operation-resize", Kind: "server_resize", Status: cloud.OperationStatusRunning, ServerID: testServerID}
+	api.SetOperation(resize)
+	asked := 0
+	csiDriver.options.Attachments = attachmentsFunc(func(string, string) (string, error) {
+		asked++
+		if asked == 1 {
+			time.AfterFunc(50*time.Millisecond, func() {
+				resize.Status = cloud.OperationStatusSucceeded
+				api.SetOperation(resize)
+			})
+			return "", nil
+		}
+		return "node worker-1 reports it in use", nil
+	})
+	_, deleteError := csiDriver.DeleteVolume(context.Background(), &csi.DeleteVolumeRequest{VolumeId: left.ID})
+	expectCode(t, deleteError, codes.FailedPrecondition)
+	if volume, _ := api.Volume(left.ID); asked != 2 || volume.ServerID != testServerID {
+		t.Fatalf("asked %d times, the storage is on server %q", asked, volume.ServerID)
+	}
+}
+
 // The API refuses to delete a storage it is already deleting. Answered as FailedPrecondition, that failed every retry
 // of a DeleteVolume whose first call had timed out.
 func TestDeleteVolumeOfAStorageAlreadyBeingDeletedSucceedsOnceItIsGone(t *testing.T) {

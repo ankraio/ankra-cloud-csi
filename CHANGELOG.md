@@ -71,6 +71,22 @@ All notable changes to this project are documented here. The format follows
   zone gets the same account key, revoking leaves the key in place, and a bucket is deleted only when it is empty.
   `deploy/cosi-controller` installs the COSI CRDs and controller with the release image pinned by digest.
 
+## v0.3.5
+
+Driver only, in chart 0.5.0-rc.3.
+
+### Fixed
+
+- A volume the cloud still calls attached after Kubernetes detached it is now detached and deleted.
+  `DeleteVolume` refused it, nothing else ever detached it, and its PersistentVolume stayed `Released` while the delete
+  was retried for good. The driver detaches it only from a node of its own cluster that reports the volume neither
+  attached nor in use, and only when no second PersistentVolume names the volume; otherwise the delete is refused as
+  before and the error says why. It reads PersistentVolumes, Nodes and CSINodes with the RBAC the chart already grants.
+
+### Security
+
+- `golang.org/x/net` and `golang.org/x/text` move to releases with the current security fixes (#24).
+
 ## v0.3.4
 
 ### Fixed
