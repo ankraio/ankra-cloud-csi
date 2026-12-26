@@ -7,12 +7,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- `ankra-cloud-csi`: a volume the cloud still calls attached after Kubernetes detached it is now detached and deleted.
-  `DeleteVolume` refused it, nothing else ever detached it, and its PersistentVolume stayed `Released` while the delete
-  was retried for good. The driver detaches it only from a node of its own cluster that reports the volume neither
-  attached nor in use, and only when no second PersistentVolume names the volume; otherwise the delete is refused as
-  before and the error says why. It reads PersistentVolumes, Nodes and CSINodes with the RBAC the chart already grants.
-
+- Chart `ankra-cloud-csi` 0.5.0-rc.2: a stall of the Kubernetes API server or etcd of 10 to 30 seconds no longer
+  restarts the four controller sidecars. Each one exits when it cannot renew its leader lease, and with the sidecars'
+  defaults (15s lease, 10s to renew) every such stall stopped attach, provisioning, resize and snapshots until they were
+  back. The chart now sets a 45s lease and 30s to renew it
+  (`controller.leaderElection`). After a crash or an upgrade the next sidecar waits up to 45s for the old lease,
+  before up to 15s.
 - `ankra-cloud-cosi`: a key to one bucket is no longer left on the account when its BucketAccess is deleted while the
   key is being granted. The COSI v0.2.2 sidecar puts its finalizer on a BucketAccess and records the key's name only
   after the grant, so such a BucketAccess was gone without a revoke, or revoked with no account id, which the driver
@@ -70,6 +70,22 @@ All notable changes to this project are documented here. The format follows
   and creates an S3 bucket there; a BucketAccess (`authenticationType: Key`) gets the zone's S3 key. Every access in a
   zone gets the same account key, revoking leaves the key in place, and a bucket is deleted only when it is empty.
   `deploy/cosi-controller` installs the COSI CRDs and controller with the release image pinned by digest.
+
+## v0.3.5
+
+Driver only, in chart 0.5.0-rc.3.
+
+### Fixed
+
+- A volume the cloud still calls attached after Kubernetes detached it is now detached and deleted.
+  `DeleteVolume` refused it, nothing else ever detached it, and its PersistentVolume stayed `Released` while the delete
+  was retried for good. The driver detaches it only from a node of its own cluster that reports the volume neither
+  attached nor in use, and only when no second PersistentVolume names the volume; otherwise the delete is refused as
+  before and the error says why. It reads PersistentVolumes, Nodes and CSINodes with the RBAC the chart already grants.
+
+### Security
+
+- `golang.org/x/net` and `golang.org/x/text` move to releases with the current security fixes (#24).
 
 ## v0.3.4
 

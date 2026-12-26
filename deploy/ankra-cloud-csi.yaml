@@ -8,9 +8,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 ---
 # Source: ankra-cloud-csi/templates/rbac.yaml
 apiVersion: v1
@@ -21,9 +21,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 ---
 # Source: ankra-cloud-csi/templates/storageclasses.yaml
 apiVersion: storage.k8s.io/v1
@@ -33,9 +33,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
   annotations:
     storageclass.kubernetes.io/is-default-class: "true"
 provisioner: csi.ankra.cloud
@@ -54,9 +54,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 provisioner: csi.ankra.cloud
 parameters:
   tier: "standard"
@@ -74,9 +74,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 provisioner: csi.ankra.cloud
 parameters:
   tier: "maxiops"
@@ -94,9 +94,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 provisioner: csi.ankra.cloud
 parameters:
   tier: "hdd"
@@ -114,9 +114,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 provisioner: csi.ankra.cloud
 parameters:
   tier: "local-nvme"
@@ -135,9 +135,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 rules:
   - apiGroups: [""]
     resources: ["persistentvolumes"]
@@ -195,9 +195,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 subjects:
   - kind: ServiceAccount
     name: ankra-cloud-csi-controller
@@ -217,9 +217,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 rules:
   - apiGroups: ["coordination.k8s.io"]
     resources: ["leases"]
@@ -236,9 +236,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 rules:
   - apiGroups: ["storage.k8s.io"]
     resources: ["csistoragecapacities"]
@@ -259,9 +259,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 subjects:
   - kind: ServiceAccount
     name: ankra-cloud-csi-controller
@@ -280,9 +280,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 subjects:
   - kind: ServiceAccount
     name: ankra-cloud-csi-controller
@@ -301,9 +301,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
     app.kubernetes.io/component: node
 spec:
   selector:
@@ -320,9 +320,9 @@ spec:
       labels:
         app.kubernetes.io/name: ankra-cloud-csi
         app.kubernetes.io/instance: ankra-cloud-csi
-        app.kubernetes.io/version: "v0.3.4"
+        app.kubernetes.io/version: "v0.3.5"
         app.kubernetes.io/managed-by: Helm
-        helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+        helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
         app.kubernetes.io/component: node
     spec:
       serviceAccountName: ankra-cloud-csi-node
@@ -335,7 +335,7 @@ spec:
         - operator: Exists
       containers:
         - name: ankra-cloud-csi
-          image: share.ankra.cloud/library/ankra-cloud-csi:v0.3.4
+          image: share.ankra.cloud/library/ankra-cloud-csi:v0.3.5
           imagePullPolicy: IfNotPresent
           args:
             - --mode=node
@@ -460,9 +460,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
     app.kubernetes.io/component: controller
 spec:
   replicas: 1
@@ -476,9 +476,9 @@ spec:
       labels:
         app.kubernetes.io/name: ankra-cloud-csi
         app.kubernetes.io/instance: ankra-cloud-csi
-        app.kubernetes.io/version: "v0.3.4"
+        app.kubernetes.io/version: "v0.3.5"
         app.kubernetes.io/managed-by: Helm
-        helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+        helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
         app.kubernetes.io/component: controller
     spec:
       serviceAccountName: ankra-cloud-csi-controller
@@ -495,7 +495,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: ankra-cloud-csi
-          image: share.ankra.cloud/library/ankra-cloud-csi:v0.3.4
+          image: share.ankra.cloud/library/ankra-cloud-csi:v0.3.5
           imagePullPolicy: IfNotPresent
           args:
             - --mode=controller
@@ -545,6 +545,9 @@ spec:
             - --extra-create-metadata
             - --leader-election
             - --leader-election-namespace=kube-system
+            - --leader-election-lease-duration=45s
+            - --leader-election-renew-deadline=30s
+            - --leader-election-retry-period=5s
             - --timeout=6m
             - --retry-interval-max=5m
             # Publish each node's room as CSIStorageCapacity objects in this namespace, owned by the Deployment
@@ -581,6 +584,9 @@ spec:
             - --csi-address=/csi/csi.sock
             - --leader-election
             - --leader-election-namespace=kube-system
+            - --leader-election-lease-duration=45s
+            - --leader-election-renew-deadline=30s
+            - --leader-election-retry-period=5s
             - --timeout=6m
             - --worker-threads=50
             # Every attach and detach updates its VolumeAttachment; the default 5 a second queues them behind each other.
@@ -606,6 +612,9 @@ spec:
             - --csi-address=/csi/csi.sock
             - --leader-election
             - --leader-election-namespace=kube-system
+            - --leader-election-lease-duration=45s
+            - --leader-election-renew-deadline=30s
+            - --leader-election-retry-period=5s
             - --timeout=6m
             - --handle-volume-inuse-error=false
           volumeMounts:
@@ -628,6 +637,9 @@ spec:
             - --csi-address=/csi/csi.sock
             - --leader-election
             - --leader-election-namespace=kube-system
+            - --leader-election-lease-duration=45s
+            - --leader-election-renew-deadline=30s
+            - --leader-election-retry-period=5s
             - --timeout=6m
             - --extra-create-metadata
           volumeMounts:
@@ -675,9 +687,9 @@ metadata:
   labels:
     app.kubernetes.io/name: ankra-cloud-csi
     app.kubernetes.io/instance: ankra-cloud-csi
-    app.kubernetes.io/version: "v0.3.4"
+    app.kubernetes.io/version: "v0.3.5"
     app.kubernetes.io/managed-by: Helm
-    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.1
+    helm.sh/chart: ankra-cloud-csi-0.5.0-rc.3
 spec:
   attachRequired: true
   podInfoOnMount: false
