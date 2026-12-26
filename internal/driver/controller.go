@@ -460,6 +460,10 @@ func (driver *Driver) csiVolume(volume cloud.Volume, node string, request *csi.C
 
 // DeleteVolume deletes the storage; a storage that is already gone is success, and one that is already being deleted
 // is waited for (deleteVolumeAndWait).
+//
+// A storage the API still calls attached is detached first. The external-provisioner asks for a delete only once no
+// VolumeAttachment names the volume, so nothing else will ever detach it: refusing left the PersistentVolume Released
+// and the delete retried for good.
 func (driver *Driver) DeleteVolume(ctx context.Context, request *csi.DeleteVolumeRequest) (*csi.DeleteVolumeResponse, error) {
 	volumeID := request.GetVolumeId()
 	if volumeID == "" {
@@ -485,7 +489,11 @@ func (driver *Driver) DeleteVolume(ctx context.Context, request *csi.DeleteVolum
 		return nil, apiStatus(getError, "read volume %s", volumeID)
 	}
 	if volume.ServerID != "" {
-		return nil, status.Errorf(codes.FailedPrecondition, "volume %s is still attached to server %s", volumeID, volume.ServerID)
+		driver.logger.Warn("detaching a storage that is to be deleted and that no VolumeAttachment holds",
+			"volume", volumeID, "server", volume.ServerID)
+		if detachError := driver.detachVolumeAndWait(ctx, volume); detachError != nil {
+			return nil, detachError
+		}
 	}
 	if deleteError := driver.deleteVolumeAndWait(ctx, volume); deleteError != nil {
 		return nil, apiStatus(deleteError, "delete volume %s", volumeID)
@@ -591,33 +599,42 @@ func (driver *Driver) ControllerUnpublishVolume(ctx context.Context, request *cs
 	if volume.ServerID == "" || (nodeID != "" && volume.ServerID != nodeID) {
 		return &csi.ControllerUnpublishVolumeResponse{}, nil
 	}
-	serverID := volume.ServerID
+	if detachError := driver.detachVolumeAndWait(ctx, volume); detachError != nil {
+		return nil, detachError
+	}
+	return &csi.ControllerUnpublishVolumeResponse{}, nil
+}
+
+// detachVolumeAndWait hot-unplugs an attached storage from its server and waits for the detach operation. It waits out
+// an operation that holds the server. A storage that is gone, or that left the server meanwhile, is success. The error
+// is a gRPC status.
+func (driver *Driver) detachVolumeAndWait(ctx context.Context, volume cloud.Volume) error {
 	for conflicts := 0; ; conflicts++ {
-		operation, detachError := driver.options.API.DetachVolume(ctx, volumeID)
+		operation, detachError := driver.options.API.DetachVolume(ctx, volume.ID)
 		if cloud.IsNotFound(detachError) {
-			return &csi.ControllerUnpublishVolumeResponse{}, nil
+			return nil
 		}
 		if cloud.StatusCode(detachError) == http.StatusConflict && conflicts < maximumServerConflicts {
-			wasBusy, awaitError := driver.awaitServer(ctx, serverID)
+			wasBusy, awaitError := driver.awaitServer(ctx, volume.ServerID)
 			if awaitError != nil {
-				return nil, apiStatus(awaitError, "detach volume %s", volumeID)
+				return apiStatus(awaitError, "detach volume %s", volume.ID)
 			}
 			if wasBusy {
 				continue
 			}
 			// No operation holds the server: the storage may have been detached meanwhile.
-			current, rereadError := driver.options.API.GetVolume(ctx, volumeID)
-			if cloud.IsNotFound(rereadError) || (rereadError == nil && current.ServerID != serverID) {
-				return &csi.ControllerUnpublishVolumeResponse{}, nil
+			current, rereadError := driver.options.API.GetVolume(ctx, volume.ID)
+			if cloud.IsNotFound(rereadError) || (rereadError == nil && current.ServerID != volume.ServerID) {
+				return nil
 			}
 		}
 		if detachError != nil {
-			return nil, apiStatus(detachError, "detach volume %s", volumeID)
+			return apiStatus(detachError, "detach volume %s", volume.ID)
 		}
 		if waitError := driver.wait(ctx, operation); waitError != nil {
-			return nil, apiStatus(waitError, "detach volume %s", volumeID)
+			return apiStatus(waitError, "detach volume %s", volume.ID)
 		}
-		return &csi.ControllerUnpublishVolumeResponse{}, nil
+		return nil
 	}
 }
 

@@ -576,8 +576,16 @@ func TestDeleteVolume(t *testing.T) {
 		VolumeId: attached.GetVolume().GetVolumeId(), NodeId: testServerID, VolumeCapability: mountCapability()}); publishError != nil {
 		t.Fatalf("ControllerPublishVolume: %v", publishError)
 	}
-	_, attachedError := csiDriver.DeleteVolume(context.Background(), &csi.DeleteVolumeRequest{VolumeId: attached.GetVolume().GetVolumeId()})
-	expectCode(t, attachedError, codes.FailedPrecondition)
+	attachedDelete := &csi.DeleteVolumeRequest{VolumeId: attached.GetVolume().GetVolumeId()}
+	api.FailWith("DetachVolume", http.StatusForbidden)
+	_, detachError := csiDriver.DeleteVolume(context.Background(), attachedDelete)
+	expectCode(t, detachError, codes.PermissionDenied)
+	expectStorages(t, api, "pvc-attached", 1)
+	api.FailWith("DetachVolume", 0)
+	if _, deleteError := csiDriver.DeleteVolume(context.Background(), attachedDelete); deleteError != nil {
+		t.Fatalf("DeleteVolume of a storage the API still calls attached: %v", deleteError)
+	}
+	expectStorages(t, api, "pvc-attached", 0)
 
 	api.FailWith("GetVolume", http.StatusForbidden)
 	_, forbiddenError := csiDriver.DeleteVolume(context.Background(), &csi.DeleteVolumeRequest{VolumeId: volumeID})

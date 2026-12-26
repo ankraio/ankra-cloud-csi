@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- `ankra-cloud-csi`: a volume the cloud still calls attached after Kubernetes detached it is now detached and deleted.
+  `DeleteVolume` refused it, nothing else ever detached it, and its PersistentVolume stayed `Released` while the delete
+  was retried for good.
+
 - `ankra-cloud-cosi`: a key to one bucket is no longer left on the account when its BucketAccess is deleted while the
   key is being granted. The COSI v0.2.2 sidecar puts its finalizer on a BucketAccess and records the key's name only
   after the grant, so such a BucketAccess was gone without a revoke, or revoked with no account id, which the driver
