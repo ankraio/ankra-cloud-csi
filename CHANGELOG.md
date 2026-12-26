@@ -16,7 +16,8 @@ All notable changes to this project are documented here. The format follows
   mounted (`nouuid`). (ankra-6utn1y)
 - Driver: a volume restored from a snapshot or cloned into a larger claim gets the claim's size. The disk had it, but
   the file system kept its source's size. A volume restored before the upgrade grows the next time it is mounted on a
-  node. (ankra-xfjf8d)
+  node. One that cannot grow, such as an ext4 file system with errors, is mounted at the size it has and the node
+  plugin logs a warning. (ankra-xfjf8d)
 - Chart `ankra-cloud-csi` 0.5.0-rc.2: a stall of the Kubernetes API server or etcd of 10 to 25 seconds no longer
   restarts the four controller sidecars. Each one exits when it cannot renew its leader lease, and with the sidecars'
   defaults (15s lease, 10s to renew) every such stall stopped attach, provisioning, resize and snapshots until they were

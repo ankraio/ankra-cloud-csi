@@ -87,16 +87,6 @@ func TestNodeStageGrowsTheFilesystemToTheDisk(t *testing.T) {
 	csiDriver := newTestDriver(t, cloudfake.New(), host)
 	stagingPath := filepath.Join(t.TempDir(), "staging")
 	request := &csi.NodeStageVolumeRequest{VolumeId: nodeVolumeID, StagingTargetPath: stagingPath, VolumeCapability: mountCapability()}
-
-	host.resizeError = errors.New("resize2fs: no space")
-	_, growError := csiDriver.NodeStageVolume(context.Background(), request)
-	expectCode(t, growError, codes.Internal)
-	if _, isMounted := host.mountAt(stagingPath); isMounted {
-		t.Fatal("still staged after the file system could not grow, so the next attempt would not grow it")
-	}
-
-	host.resizeError = nil
-	host.resized = nil
 	if _, stageError := csiDriver.NodeStageVolume(context.Background(), request); stageError != nil {
 		t.Fatalf("NodeStageVolume: %v", stageError)
 	}
@@ -106,6 +96,22 @@ func TestNodeStageGrowsTheFilesystemToTheDisk(t *testing.T) {
 	}
 	if _, againError := csiDriver.NodeStageVolume(context.Background(), request); againError != nil || len(host.resized) != 1 {
 		t.Fatalf("staging a staged volume: %v, resized %v", againError, host.resized)
+	}
+}
+
+// The kernel refuses to grow an ext4 file system that has errors, and mount-utils refuses types it does not know. Both
+// mount, so the driver must not turn them away.
+func TestNodeStageKeepsAVolumeThatCannotGrow(t *testing.T) {
+	host := newFakeHost()
+	host.resizeError = errors.New("resize2fs: Permission denied to resize filesystem")
+	csiDriver := newTestDriver(t, cloudfake.New(), host)
+	stagingPath := filepath.Join(t.TempDir(), "staging")
+	if _, stageError := csiDriver.NodeStageVolume(context.Background(), &csi.NodeStageVolumeRequest{VolumeId: nodeVolumeID,
+		StagingTargetPath: stagingPath, VolumeCapability: mountCapability()}); stageError != nil {
+		t.Fatalf("NodeStageVolume: %v", stageError)
+	}
+	if _, isMounted := host.mountAt(stagingPath); !isMounted || len(host.resized) != 1 {
+		t.Fatalf("mounted %v, resized %v", isMounted, host.resized)
 	}
 }
 
