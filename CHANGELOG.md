@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Chart `ankra-cloud-csi` 0.5.0-rc.2: a stall of the Kubernetes API server or etcd of 10 to 30 seconds no longer
+  restarts the four controller sidecars. Each one exits when it cannot renew its leader lease, and with the sidecars'
+  defaults (15s lease, 10s to renew) every such stall stopped attach, provisioning, resize and snapshots until they were
+  back. The chart now sets a 45s lease and 30s to renew it
+  (`controller.leaderElection`). After a crash or an upgrade the next sidecar waits up to 45s for the old lease,
+  before up to 15s.
 - `ankra-cloud-cosi`: a key to one bucket is no longer left on the account when its BucketAccess is deleted while the
   key is being granted. The COSI v0.2.2 sidecar puts its finalizer on a BucketAccess and records the key's name only
   after the grant, so such a BucketAccess was gone without a revoke, or revoked with no account id, which the driver
