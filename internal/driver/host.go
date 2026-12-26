@@ -88,9 +88,22 @@ func (host *HostOS) FindDevice(ctx context.Context, serial string, timeout time.
 	}
 }
 
+// xfsFormatProfile is xfsprogs' own list of the XFS features Linux 5.15 knows. The base image takes the newest
+// xfsprogs, whose defaults turn on features a node's kernel may not have, and such a volume never mounts
+// (ankra-6utn1y). hack/check-xfs-profile.sh formats a file with this profile in every image build.
+const xfsFormatProfile = "/usr/share/xfsprogs/mkfs/lts_5.15.conf"
+
+// formatOptionsFor returns the mkfs arguments for a file system type.
+func formatOptionsFor(filesystemType string) []string {
+	if filesystemType == "xfs" {
+		return []string{"-c", "options=" + xfsFormatProfile}
+	}
+	return nil
+}
+
 // FormatAndMount formats the device when it holds no file system, then mounts it.
 func (host *HostOS) FormatAndMount(source string, target string, filesystemType string, options []string) error {
-	return host.mounter.FormatAndMount(source, target, filesystemType, options)
+	return host.mounter.FormatAndMountSensitiveWithFormatOptions(source, target, filesystemType, options, nil, formatOptionsFor(filesystemType))
 }
 
 // Mount mounts source at target.

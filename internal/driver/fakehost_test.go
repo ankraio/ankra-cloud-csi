@@ -26,6 +26,7 @@ type fakeHost struct {
 	resized        []string
 	blockDevices   map[string]bool
 	mountError     error
+	resizeError    error
 }
 
 var _ Host = (*fakeHost)(nil)
@@ -131,7 +132,7 @@ func (host *fakeHost) ResizeFilesystem(device string, mountPath string) error {
 	host.mutex.Lock()
 	defer host.mutex.Unlock()
 	host.resized = append(host.resized, device+"@"+mountPath)
-	return nil
+	return host.resizeError
 }
 
 func (host *fakeHost) FilesystemStats(string) (FilesystemStats, error) {

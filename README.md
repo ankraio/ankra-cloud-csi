@@ -120,7 +120,7 @@ What it does not cover:
 | `controller.podDisruptionBudget.enabled` | `true` | A PodDisruptionBudget with `maxUnavailable: 1`, rendered only with more than one replica. |
 | `controller.operationTimeout` | `5m` | How long one CSI call waits for an API operation. |
 | `controller.sidecarTimeout` | `6m` | The sidecars' per-call timeout; above `operationTimeout` so the driver answers first. |
-| `controller.leaderElection.leaseDuration`, `.renewDeadline`, `.retryPeriod` | `45s`, `30s`, `5s` | The sidecars' leader leases. A sidecar that cannot renew its lease for `renewDeadline` exits, so a stall of the API server shorter than that costs nothing. After a crash the next one waits up to `leaseDuration`. |
+| `controller.leaderElection.leaseDuration`, `.renewDeadline`, `.retryPeriod` | `45s`, `30s`, `5s` | The sidecars' leader leases. A sidecar that cannot renew its lease for `renewDeadline` exits, so a stall of the API server shorter than that costs nothing. A new controller pod waits up to `leaseDuration` for the old lease; a sidecar that restarts in the same pod takes it back at once. |
 | `controller.apiRequestsPerMinute` | `0` | The driver's budget of Ankra Cloud API requests a minute; `0` spends 80% of the limit the API reports for the token. See [API rate limit](#api-rate-limit). |
 | `controller.attacherWorkers` | `50` | How many attaches and detaches external-attacher runs at once. |
 | `controller.resources`, `.nodeSelector`, `.tolerations`, `.affinity`, `.priorityClassName` | see `values.yaml` | Scheduling of the controller. |

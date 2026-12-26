@@ -35,6 +35,13 @@ trap 'rm -rf "${work_directory}"' EXIT
 platforms="linux/amd64,linux/arm64"
 ko_tags="$(printf '%s' "${TAGS}" | tr ' ' ',')"
 
+if grep -q 'xfsprogs' "${BASE_CONFIG}"; then
+	mkdir -p "${work_directory}/check"
+	apko build --arch host "${BASE_CONFIG}" "${base_name}:check" "${work_directory}/check/base.tar" \
+		--sbom-path "${work_directory}/check"
+	"$(dirname "$0")/check-xfs-profile.sh" "${work_directory}/check/base.tar"
+fi
+
 if [ "${PUSH}" = "true" ]; then
 	if command -v crane >/dev/null 2>&1; then
 		for tag in ${TAGS}; do
