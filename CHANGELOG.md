@@ -7,18 +7,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- Driver: a new XFS volume mounts again. The drivers from v0.3.1 to v0.3.5 formatted XFS with a feature of Linux 6.13
-  (`METADIR`), and a node with an older kernel refused to mount the volume; earlier ones used features of Linux 6.10.
-  XFS is now formatted with the features Linux 5.15 knows, and every image build checks that. ext4 was never affected.
-  **Upgrading:** an XFS volume that never mounted stays that way: delete its claim, which held no data, and create it
-  again. (ankra-6utn1y)
-- Driver: an XFS volume restored from a snapshot or cloned from a volume mounts on the node where its source is
-  mounted (`nouuid`). (ankra-6utn1y)
-- Driver: a volume restored from a snapshot or cloned into a larger claim gets the claim's size. The disk had it, but
-  the file system kept its source's size. A volume restored before the upgrade grows the next time it is mounted on a
-  node. One that cannot grow, such as an ext4 file system with errors, is mounted at the size it has and the node
-  plugin logs a warning. (ankra-xfjf8d)
-- Chart `ankra-cloud-csi` 0.5.0-rc.2: a stall of the Kubernetes API server or etcd of 10 to 25 seconds no longer
+- Chart `ankra-cloud-csi` 0.5.0: a stall of the Kubernetes API server or etcd of 10 to 25 seconds no longer
   restarts the four controller sidecars. Each one exits when it cannot renew its leader lease, and with the sidecars'
   defaults (15s lease, 10s to renew) every such stall stopped attach, provisioning, resize and snapshots until they were
   back. The chart now sets a 45s lease and 30s to renew it
@@ -43,15 +32,14 @@ All notable changes to this project are documented here. The format follows
   **Upgrading:** Secrets granted earlier keep the account's key. Create their BucketAccesses again, then rotate the
   account's key in the zone (`rotate_object_storage_keys`).
 
-- Chart `ankra-cloud-csi` 0.5.0-rc.1: the six Kubernetes CSI sidecars move to their current releases, pinned by tag
+- Chart `ankra-cloud-csi` 0.5.0: the six Kubernetes CSI sidecars move to their current releases, pinned by tag
   and digest, clearing CVE-2025-68121 and CVE-2026-33186 (CRITICAL), which every earlier chart carries:
   csi-provisioner v5.2.0 to v6.4.1, csi-attacher v4.8.1 to v4.13.1, csi-resizer v1.13.2 to v2.3.1, csi-snapshotter
   v8.2.1 to v8.7.1, csi-node-driver-registrar v2.13.0 to v2.18.1, livenessprobe v2.15.0 to v2.20.1. Two cross a major
   (provisioner 5 to 6, resizer 1 to 2), so the chart's `kubeVersion` is now `>=1.34.0-0` (they need the
   `storage.k8s.io/v1` VolumeAttributesClass API). The controller's ClusterRole adds `update` on VolumeSnapshots and
-  `update`/`patch` on VolumeGroupSnapshotContents (and their status), as the sidecars' own RBAC asks. It is a
-  pre-release: a new Ankra Cloud cluster does not float onto it, and it is installed by explicit version until
-  provisioning, attach, resize and snapshots are proven on a real cluster; then the same content is released as 0.5.0.
+  `update`/`patch` on VolumeGroupSnapshotContents (and their status), as the sidecars' own RBAC asks. The
+  release candidates proved provisioning, attach, resize and snapshots on real clusters.
 
 - Chart `ankra-cloud-cosi` 0.2.0: the `ankra-objects-key` BucketAccessClass is no longer created by default
   (`bucketAccessClass.enabled: false`). Every BucketAccess of it gets the account's one S3 key in its zone, which
@@ -81,6 +69,24 @@ All notable changes to this project are documented here. The format follows
   and creates an S3 bucket there; a BucketAccess (`authenticationType: Key`) gets the zone's S3 key. Every access in a
   zone gets the same account key, revoking leaves the key in place, and a bucket is deleted only when it is empty.
   `deploy/cosi-controller` installs the COSI CRDs and controller with the release image pinned by digest.
+
+## v0.3.6
+
+Driver only, in chart 0.5.0.
+
+### Fixed
+
+- Driver: a new XFS volume mounts again. The drivers from v0.3.1 to v0.3.5 formatted XFS with a feature of Linux 6.13
+  (`METADIR`), and a node with an older kernel refused to mount the volume; earlier ones used features of Linux 6.10.
+  XFS is now formatted with the features Linux 5.15 knows, and every image build checks that. ext4 was never affected.
+  **Upgrading:** an XFS volume that never mounted stays that way: delete its claim, which held no data, and create it
+  again. (ankra-6utn1y)
+- Driver: an XFS volume restored from a snapshot or cloned from a volume mounts on the node where its source is
+  mounted (`nouuid`). (ankra-6utn1y)
+- Driver: a volume restored from a snapshot or cloned into a larger claim gets the claim's size. The disk had it, but
+  the file system kept its source's size. A volume restored before the upgrade grows the next time it is mounted on a
+  node. One that cannot grow, such as an ext4 file system with errors, is mounted at the size it has and the node
+  plugin logs a warning. (ankra-xfjf8d)
 
 ## v0.3.5
 
