@@ -61,7 +61,7 @@ annotations:
       image: registry.k8s.io/sig-storage/livenessprobe:v2.20.1@sha256:d06ac4f9242654f278d9c8a4e343b0516542bfc614218d469959c6428765e97f
   artifacthub.io/changes: |
     - kind: fixed
-      description: "Driver v0.3.6: a new XFS volume mounts again on nodes with a Linux older than 6.13. An XFS volume that never mounted holds no data: delete its claim and create it again."
+      description: "Driver v0.3.6: a new XFS volume mounts again on nodes with a Linux older than 6.13. An XFS volume that was created empty and never mounted holds no data: delete its claim and create it again. Keep a restored or cloned one: it holds data and mounts after the upgrade."
     - kind: fixed
       description: "Driver v0.3.6: a volume restored from a snapshot or cloned into a larger claim gets the claim's size. One restored before the upgrade grows the next time it is mounted on a node."
     - kind: fixed
