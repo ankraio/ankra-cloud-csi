@@ -79,8 +79,9 @@ Driver only, in chart 0.5.0.
 - Driver: a new XFS volume mounts again. The drivers from v0.3.1 to v0.3.5 formatted XFS with a feature of Linux 6.13
   (`METADIR`), and a node with an older kernel refused to mount the volume; earlier ones used features of Linux 6.10.
   XFS is now formatted with the features Linux 5.15 knows, and every image build checks that. ext4 was never affected.
-  **Upgrading:** an XFS volume that never mounted stays that way: delete its claim, which held no data, and create it
-  again. (ankra-6utn1y)
+  **Upgrading:** an XFS volume that was created empty and never mounted stays that way and holds no data: delete its
+  claim and create it again. Keep one that was restored or cloned from a volume in use: it holds the data of its source
+  and mounts after the upgrade (the next entry). (ankra-6utn1y)
 - Driver: an XFS volume restored from a snapshot or cloned from a volume mounts on the node where its source is
   mounted (`nouuid`). (ankra-6utn1y)
 - Driver: a volume restored from a snapshot or cloned into a larger claim gets the claim's size. The disk had it, but
