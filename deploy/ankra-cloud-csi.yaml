@@ -676,8 +676,11 @@ spec:
               cpu: 10m
               memory: 16Mi
       volumes:
+        # In memory: the Cluster Autoscaler keeps every node with a pod on a disk-backed emptyDir out of scale-down, and
+        # this one holds only the driver's socket.
         - name: socket-dir
-          emptyDir: {}
+          emptyDir:
+            medium: Memory
 ---
 # Source: ankra-cloud-csi/templates/csidriver.yaml
 apiVersion: storage.k8s.io/v1
