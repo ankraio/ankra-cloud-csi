@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- Chart `ankra-cloud-csi`: the controller's socket directory is an in-memory `emptyDir`. The Cluster Autoscaler never
+- Chart `ankra-cloud-csi` 0.5.1: the controller's socket directory is an in-memory `emptyDir`. The Cluster Autoscaler never
   removes a node that runs a pod with a disk-backed `emptyDir` (`skip-nodes-with-local-storage`, its default), so an
   autoscaled node pool kept the node the controller landed on. The directory holds only the driver's socket. Deleting
   the pod still deletes it, as before.
