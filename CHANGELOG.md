@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Chart `ankra-cloud-csi` 0.5.1: the controller's socket directory is an in-memory `emptyDir`. The Cluster Autoscaler never
+  removes a node that runs a pod with a disk-backed `emptyDir` (`skip-nodes-with-local-storage`, its default), so an
+  autoscaled node pool kept the node the controller landed on. The directory holds only the driver's socket. Deleting
+  the pod still deletes it, as before.
 - Chart `ankra-cloud-csi` 0.5.0: a stall of the Kubernetes API server or etcd of 10 to 25 seconds no longer
   restarts the four controller sidecars. Each one exits when it cannot renew its leader lease, and with the sidecars'
   defaults (15s lease, 10s to renew) every such stall stopped attach, provisioning, resize and snapshots until they were
